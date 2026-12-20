@@ -73,13 +73,20 @@ log "intel services ok (3850 ledger, 3851 comms, 3852 blueprints, 3853 backup mi
 
 # 3c. Render the base policy with the host IP that sandboxes use to reach the host.
 # OpenShell sandboxes map host.containers.internal to the host side of their network.
-HOST_IP="$(openshell sandbox exec arena-alpha --no-tty -- getent hosts host.containers.internal 2>/dev/null | awk '{ print $1 }' | head -1)"
-[ -n "$HOST_IP" ] || HOST_IP="$(openshell sandbox exec smoke --no-tty -- getent hosts host.containers.internal 2>/dev/null | awk '{ print $1 }' | head -1)"
-[ -n "$HOST_IP" ] || HOST_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')"
-[ -n "$HOST_IP" ] || HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
-sed "s/__HOST_IP__/$HOST_IP/g" "$ROOT/policies/base.yaml" > "$POLICY"
-openshell policy lint "$POLICY" >/dev/null 2>&1 || { log "rendered policy invalid"; exit 1; }
-log "policy rendered for host IP $HOST_IP"
+# On a fresh machine arena-alpha does not exist yet: the lookups below fail (|| true keeps set -e and
+# pipefail from aborting the script), the policy is rendered with the route source IP, and step 5
+# re-renders it once the sandbox can resolve host.containers.internal itself.
+sandbox_host_ip() { timeout 20 openshell sandbox exec "$1" --no-tty -- getent hosts host.containers.internal 2>/dev/null | awk '{ print $1 }' | head -1 || true; }
+render_policy() {
+  sed "s/__HOST_IP__/$1/g" "$ROOT/policies/base.yaml" > "$POLICY"
+  openshell policy lint "$POLICY" >/dev/null 2>&1 || { log "rendered policy invalid"; exit 1; }
+  log "policy rendered for host IP $1"
+}
+HOST_IP="$(sandbox_host_ip arena-alpha)"
+[ -n "$HOST_IP" ] || HOST_IP="$(sandbox_host_ip smoke)"
+[ -n "$HOST_IP" ] || HOST_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}' || true)"
+[ -n "$HOST_IP" ] || HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+render_policy "$HOST_IP"
 
 # 4. Sandboxes
 phase_of() { openshell sandbox list 2>/dev/null | awk -v n="$1" '$1 == n { print $NF }'; }
@@ -99,5 +106,12 @@ for sb in arena-alpha arena-beta; do
   for i in $(seq 1 60); do [ "$(phase_of "$sb")" = "Ready" ] && break; sleep 0.5; done
   log "$sb: $(phase_of "$sb")"
 done
+
+# 5. Fresh machine: now that the sandboxes exist, use the host IP they actually resolve.
+SB_IP="$(sandbox_host_ip arena-alpha)"
+if [ -n "$SB_IP" ] && [ "$SB_IP" != "$HOST_IP" ]; then
+  render_policy "$SB_IP"
+  for sb in arena-alpha arena-beta; do openshell policy set "$sb" --policy "$POLICY" --wait >/dev/null 2>&1 || true; done
+fi
 
 openshell sandbox list

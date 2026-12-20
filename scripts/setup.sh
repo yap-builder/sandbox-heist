@@ -57,6 +57,16 @@ version = 2
 [openshell.gateway]
 compute_driver = "podman"
 driver_dir = "$RUNTIME/v012/usr/libexec/openshell"
+# A TLS-enabled Podman gateway refuses to start without the CA that sandboxes use to trust it.
+guest_tls_ca = "$RUNTIME/tls012/ca.crt"
+
+# Sandbox launch signing (separate from listener TLS). generate-certs writes this bundle in step 4.
+# ttl_secs is omitted on purpose: non-expiring session credentials for a local single-machine gateway.
+[openshell.gateway.gateway_jwt]
+signing_key_path = "$RUNTIME/tls012/jwt/signing.pem"
+public_key_path = "$RUNTIME/tls012/jwt/public.pem"
+kid_path = "$RUNTIME/tls012/jwt/kid"
+gateway_id = "openshell"
 TOML
 log "Wrote $RUNTIME/gateway012.toml"
 
