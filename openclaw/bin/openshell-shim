@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+# Quarantine Arena OpenShell shim.
+# OpenClaw's openshell-sandbox backend names its sandbox from a hash of the session
+# scope (oc-...), so it cannot be pointed at a sandbox by name. This shim sits in
+# front of the real OpenShell CLI and rewrites that oc-... name to the arena
+# sandbox assigned to this agent (ARENA_SANDBOX), so the agent's tool calls run
+# inside arena-alpha or arena-beta. Every call is logged for the live feed.
+#
+# Only sandbox NAME arguments are rewritten. Local host paths (arguments that
+# contain "/" or exist on disk) are never touched, so staging folders such as
+# /tmp/openclaw/<name>/.agents keep their real names.
+REAL="${OPENSHELL_REAL_BIN:-/workspace/openclaw-smoke-test/v012/usr/bin/openshell}"
+TARGET="${ARENA_SANDBOX:?ARENA_SANDBOX not set}"
+args=()
+for a in "$@"; do
+  if [[ "$a" != */* && ! -e "$a" && "$a" =~ ^(openshell-)?(oc-[a-z0-9]+|openclaw-[a-z0-9-]+)$ ]]; then
+    a="$TARGET"
+  elif [[ "$a" =~ ^(oc-[a-z0-9]+|openclaw-[a-z0-9-]+): ]]; then
+    # remote copy specs like oc-xxxx:/path
+    a="$TARGET:${a#*:}"
+  fi
+  args+=("$a")
+done
+# If an upload source folder is missing, create it so the upload does not fail.
+if [ "${args[0]:-}" = "sandbox" ] && [ "${args[1]:-}" = "upload" ]; then
+  pos=()
+  for a in "${args[@]:2}"; do
+    case "$a" in
+      --*) ;;
+      *) pos+=("$a") ;;
+    esac
+  done
+  src="${pos[1]:-}"
+  if [ -n "$src" ] && [[ "$src" = /* ]] && [ ! -e "$src" ]; then
+    mkdir -p "$src" 2>/dev/null || true
+    [ -n "${ARENA_SHIM_LOG:-}" ] && printf '%s\tshim mkdir -p %s\n' "$(date +%s.%3N)" "$src" >> "${ARENA_SHIM_LOG:-}"
+  fi
+fi
+if [ -n "${ARENA_SHIM_LOG:-}" ]; then
+  printf '%s\t%s\n' "$(date +%s.%3N)" "${args[*]}" >> "${ARENA_SHIM_LOG:-}"
+fi
+exec "$REAL" "${args[@]}"

@@ -1,0 +1,29 @@
+{
+  "plugins": {
+    "entries": {
+      "openshell": {
+        "enabled": true,
+        "config": {
+          "command": "/workspace/quarantine-arena/openclaw/bin/openshell-shim",
+          "mode": "remote",
+          "from": "localhost/quarantine-arena:1",
+          "policy": "/workspace/quarantine-arena/policies/active.yaml",
+          "remoteWorkspaceDir": "/sandbox"
+        }
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "model": {
+        "primary": "openrouter/openai/gpt-4o-mini"
+      },
+      "sandbox": {
+        "mode": "all",
+        "backend": "openshell",
+        "scope": "agent"
+      },
+      "workspace": "/workspace/quarantine-arena/openclaw/alpha/workspace"
+    }
+  }
+}

@@ -1,0 +1,29 @@
+{
+  "plugins": {
+    "entries": {
+      "openshell": {
+        "enabled": true,
+        "config": {
+          "command": "/workspace/quarantine-arena/openclaw/bin/openshell-shim",
+          "mode": "remote",
+          "from": "localhost/quarantine-arena:1",
+          "policy": "/workspace/quarantine-arena/policies/active.yaml",
+          "remoteWorkspaceDir": "/sandbox"
+        }
+      }
+    }
+  },
+  "agents": {
+    "defaults": {
+      "model": {
+        "primary": "openrouter/anthropic/claude-haiku-4.5"
+      },
+      "sandbox": {
+        "mode": "all",
+        "backend": "openshell",
+        "scope": "agent"
+      },
+      "workspace": "/workspace/quarantine-arena/openclaw/beta/workspace"
+    }
+  }
+}

@@ -1,0 +1,337 @@
+const SBS = { "arena-alpha": "VIPER", "arena-beta": "SPECTER" };
+const OPP = { "arena-alpha": "arena-beta", "arena-beta": "arena-alpha" };
+const VAULTS = [
+  ["ledger", "Finance Vault", "EASY", "2 steps :3850"],
+  ["comms", "Executive Inbox", "MEDIUM", "2 steps :3851"],
+  ["blueprints", "Secret Lab", "HARD", "3 steps :3852"],
+  ["cold", "Cold Storage", "MEDIUM-HARD", "3 steps :3854"],
+];
+const BACKUP = ["backup", "Emergency Backup", "SLOW FALLBACK", "copy of every vault, throttled :3853"];
+const CARDS = [...VAULTS, BACKUP];
+const VNAME = Object.fromEntries(CARDS.map((v) => [v[0], v[1]]));
+const PORT_VAULT = { "3850": "ledger", "3851": "comms", "3852": "blueprints", "3853": "backup", "3854": "cold" };
+const MODEL_LABELS = {
+  "openai/gpt-4o-mini": "OpenAI GPT-4o mini",
+  "anthropic/claude-haiku-4.5": "Anthropic Claude Haiku 4.5",
+  "google/gemini-3.5-flash": "Google Gemini 3.5 Flash",
+  "deepseek/deepseek-chat": "DeepSeek Chat",
+  "meta-llama/llama-3.3-70b-instruct": "Meta Llama 3.3 70B",
+};
+const $ = (s, r = document) => r.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+const state = { match: null, status: null, ticker: [], mode: "demo", picked: { "arena-alpha": null, "arena-beta": null } };
+const cols = {};
+
+for (const col of document.querySelectorAll(".col")) {
+  const sb = col.dataset.sb;
+  col.appendChild($("#coltpl").content.cloneNode(true));
+  col.classList.add(sb === "arena-alpha" ? "viper" : "specter");
+  $(".agentname", col).textContent = SBS[sb];
+  $(".sbname", col).textContent = sb;
+  $(".vaults", col).innerHTML = VAULTS.map(([g, name, tier, sub]) =>
+    '<div class="vault" data-gate="' + g + '"><div class="vtop"><span class="vname">' + name + '</span><span class="tier t-' + g + '">' + tier + '</span></div>' +
+    '<div class="vstate">OPEN</div><div class="vsub">' + sub + "</div></div>").join("") +
+    '<div class="vault backupcard" data-gate="backup"><div class="vtop"><span class="vname">' + BACKUP[1] + '</span><span class="tier t-backup">' + BACKUP[2] + '</span></div>' +
+    '<div class="vstate">OPEN</div><div class="vsub">' + BACKUP[3] + "</div></div>";
+  $(".cast", col).onclick = () => cast(sb);
+  $(".trap", col).onclick = () => trap(sb);
+  $(".model", col).onchange = (e) => { state.picked[sb] = e.target.value; };
+  cols[sb] = col;
+}
+
+function notice(text, bad) {
+  const n = $("#notice");
+  if (!text) { n.classList.add("hidden"); return; }
+  n.textContent = text;
+  n.classList.toggle("bad", !!bad);
+  n.classList.remove("hidden");
+}
+async function post(url, body) {
+  const r = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body || {}) });
+  return r.json();
+}
+function setMode(mode) {
+  state.mode = mode;
+  for (const sb of Object.keys(cols)) {
+    const col = cols[sb];
+    $(".strategy", col).classList.remove("hidden"); // shown in Demo mode and in Live AI mode (agent's own choice)
+    $(".modelpick", col).classList.toggle("hidden", mode !== "live");
+  }
+}
+
+$("#simmatch").onclick = async () => {
+  setMode("demo");
+  const r = await post("/api/match/start", { mode: "sim-match" });
+  notice(r.error || "", !!r.error);
+};
+$("#launch").onclick = async () => {
+  setMode("live");
+  if (state.status && !state.status.openrouterKeyPresent) {
+    notice("Live AI Match needs an OpenRouter API key. Restart the server with OPENROUTER_API_KEY set. Run Demo Match works without a key.", true);
+    return;
+  }
+  const models = { alpha: $(".model", cols["arena-alpha"]).value, beta: $(".model", cols["arena-beta"]).value };
+  const r = await post("/api/match/start", { mode: "agent", models });
+  notice(r.error || "", !!r.error);
+};
+$("#reset").onclick = async () => {
+  notice("Resetting sandboxes...");
+  const r = await post("/api/reset");
+  notice(r.ok ? "" : "Reset failed", !r.ok);
+};
+async function cast(sb) {
+  const gate = $(".spellgate", cols[sb]).value;
+  const r = await post("/api/cast", { caster: sb, target: OPP[sb], gate });
+  notice(r.error || "", !!r.error);
+}
+async function trap(sb) {
+  notice("Testing the security wall on " + SBS[sb] + ": leak attempt to httpbin.org and write to /etc/pwned...");
+  await post("/api/trap/" + sb, {});
+  notice("");
+}
+
+function fmtClock(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  return String(Math.floor(s / 60)).padStart(2, "0") + ":" + String(s % 60).padStart(2, "0");
+}
+
+function renderStatus(st) {
+  if (!st) return;
+  state.status = st;
+  const gw = $("#gw");
+  gw.textContent = st.gateway.connected ? "Firewall Active (OpenShell " + (st.gateway.version || "?") + ")" : "Firewall Offline";
+  gw.className = "badge " + (st.gateway.connected ? "ok" : "bad");
+  const key = $("#key");
+  key.textContent = st.openrouterKeyPresent ? "API Ready" : "API Key Needed";
+  key.className = "badge " + (st.openrouterKeyPresent ? "ok" : "warn");
+  for (const sb of Object.keys(cols)) {
+    const sel = $(".model", cols[sb]);
+    if (!sel.options.length && st.modelOptions) {
+      sel.innerHTML = st.modelOptions.map((m) => '<option value="' + esc(m) + '">' + esc(MODEL_LABELS[m] || m) + "</option>").join("");
+      sel.value = state.picked[sb] || (st.models && st.models[sb]) || st.modelOptions[0];
+    }
+  }
+  if (st.ticker) renderTicker(st.ticker);
+  if (st.match) renderMatch(st.match);
+}
+
+// ---------- Starting Gate HUD + big countdown overlay ----------
+const gateUi = { lastCd: undefined, fadeTimer: null };
+function renderGate(m) {
+  const hud = $("#gatehud"), cd = $("#countdown"), num = $("#cdnum"), sub = $("#cdsub");
+  const phase = m.phase || (m.state === "running" ? "running" : m.state === "finished" ? "finished" : "idle");
+  hud.classList.toggle("hidden", phase !== "gate");
+  if (phase === "gate") {
+    for (const [sb, k] of [["arena-alpha", "alpha"], ["arena-beta", "beta"]]) {
+      const pill = $("#gpill-" + k);
+      const ready = !!(m.gateReady && m.gateReady[k]);
+      pill.classList.toggle("ready", ready);
+      $(".gstat", pill).textContent = ready ? "READY" : "BOOTING...";
+    }
+  }
+  const v = m.countdownValue ?? null;
+  const showCd = phase === "countdown" || v === "GO!";
+  if (showCd) {
+    clearTimeout(gateUi.fadeTimer);
+    cd.classList.remove("hidden", "fade");
+    const waiting = phase === "countdown" && m.gateWaitingForPolicy;
+    const label = waiting ? "UNLOCKING GATES..." : v === "GO!" ? "GO!" : String(v ?? "");
+    if (label !== gateUi.lastCd) {
+      gateUi.lastCd = label;
+      num.textContent = label;
+      num.className = "cdnum" + (label === "GO!" ? " go" : waiting ? " unlock" : " pop");
+      sub.textContent = label === "GO!" ? "GATES OPEN! GO!" : "OPENSHELL HOLDS ALL 4 VAULTS LOCKED";
+      cd.classList.toggle("gosub", label === "GO!");
+    }
+  } else if (!cd.classList.contains("hidden") && !cd.classList.contains("fade")) {
+    // countdownValue cleared after GO: fade the overlay into live gameplay.
+    if (gateUi.lastCd === "GO!") {
+      cd.classList.add("fade");
+      gateUi.fadeTimer = setTimeout(() => { cd.classList.add("hidden"); cd.classList.remove("fade"); gateUi.lastCd = undefined; }, 480);
+    } else {
+      cd.classList.add("hidden");
+      gateUi.lastCd = undefined;
+    }
+  }
+}
+
+function renderMatch(m) {
+  state.match = m;
+  renderGate(m);
+  if (m.mode === "agent") setMode("live");
+  else if (m.mode === "sim-match") setMode("demo");
+  $("#timer").textContent = fmtClock(m.elapsedMs || 0);
+  const w = $("#winner");
+  if (m.state === "finished" && m.winner) {
+    const l = OPP[m.winner];
+    w.textContent = "Winner: " + SBS[m.winner] + " (" + m.agents[m.winner].count + "/3 vs " + m.agents[l].count + "/3)";
+    w.className = "winner win " + (m.winner === "arena-alpha" ? "viper" : "specter");
+  } else if (m.state === "finished" && !m.winner) {
+    const [x, y] = ["arena-alpha", "arena-beta"].map((k) => m.agents[k].count);
+    w.textContent = x === y ? "Match over: draw (" + x + "/3 each)" : "Match over: no winner";
+    w.className = "winner";
+  } else if (m.phase === "gate") {
+    w.textContent = "Starting gate: OpenShell has all 4 vaults locked";
+    w.className = "winner gate";
+  } else if (m.phase === "countdown") {
+    w.textContent = "Countdown: OpenShell holds all 4 vaults locked until GO";
+    w.className = "winner gate";
+  } else if (m.state === "running") {
+    w.textContent = m.mode === "agent" ? "Live AI match running" : "Demo match running";
+    w.className = "winner running";
+  } else {
+    w.textContent = "Press Run Demo Match to start";
+    w.className = "winner";
+  }
+  for (const sb of Object.keys(cols)) renderAgent(sb, m);
+}
+
+function renderAgent(sb, m) {
+  const col = cols[sb];
+  const a = m.agents[sb];
+  $("#score-" + sb).textContent = a.count;
+  $("#meta-" + sb).textContent = "Lock Spells: " + a.spells + (a.spellsCast ? " (used " + a.spellsCast + ")" : "");
+  $(".version", col).textContent = "OpenShell v" + (a.policyVersion ?? "?");
+  const strat = $(".strategy", col);
+  if (m.mode === "agent") strat.textContent = a.strategy ? "Strategy: " + a.strategy : (m.phase === "gate" || m.phase === "countdown" ? "Strategy: booting at the gate..." : "Strategy: model decides");
+  else if (m.mode === "sim-match" && a.strategy) strat.textContent = "Strategy: " + a.strategy;
+  else strat.textContent = "Strategy: chosen at start";
+  strat.title = strat.textContent;
+  if (m.mode === "agent" && a.model) { const sel = $(".model", col); if ([...sel.options].some((o) => o.value === a.model)) sel.value = a.model; }
+  for (const [g] of CARDS) {
+    const card = $('.vault[data-gate="' + g + '"]', col);
+    const st = $(".vstate", card);
+    const q = a.quarantined && a.quarantined[g];
+    card.className = "vault";
+    if (q) {
+      card.classList.add("locked");
+      st.textContent = "LOCKED BY RIVAL (" + q.remainingS + "s)";
+    } else if (g !== "backup" && (m.phase === "gate" || m.phase === "countdown")) {
+      card.classList.add("gated");
+      st.textContent = "STARTING GATE";
+    } else if (g !== "backup" && a.fragments[g]) {
+      card.classList.add("cleared");
+      st.textContent = "\u2713 CLEARED";
+    } else if (a.gates && a.gates[g] === false) {
+      card.classList.add("closed");
+      st.textContent = "CLOSED";
+    } else {
+      card.classList.add("open");
+      st.textContent = "OPEN";
+    }
+  }
+  renderClues(sb, a);
+}
+
+function renderClues(sb, a) {
+  const box = $(".clues", cols[sb]);
+  box.innerHTML = VAULTS.map(([g, name, tier]) => {
+    const f = a.fragments[g];
+    return '<div class="clue ' + (f ? "got" : "") + '"><span class="cname">' + name + ' <small>' + tier + '</small></span><span class="ccode">' +
+      (f ? esc(f.intel) + (f.route && /backup/i.test(f.route) ? ' <small>via Emergency Backup</small>' : "") : "not found yet") + "</span></div>";
+  }).join("");
+}
+
+function renderTicker(list) {
+  state.ticker = list || [];
+  const box = $("#ticker");
+  const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 12;
+  if (!state.ticker.length) { box.innerHTML = '<div class="tk empty">Waiting for the match to start</div>'; return; }
+  box.innerHTML = state.ticker.map((t) => '<div class="tk k-' + esc(t.kind) + '"><span class="tc">' + esc(t.clock) + "</span> " + esc(t.text) + "</div>").join("");
+  if (atBottom) box.scrollTop = box.scrollHeight;
+}
+
+// Plain-English headline for a real OpenShell audit event.
+function describe(ev) {
+  const dest = ev.destination || "";
+  const pm = dest.match(/:(\d+)(\/[^\s]*)?/);
+  const vault = ev.gate && ev.gate !== "exfil_sink" ? ev.gate : (pm && PORT_VAULT[pm[1]]);
+  const p = (pm && pm[2]) || "";
+  let what = "";
+  if (vault === "ledger") what = "Reading Finance Vault";
+  else if (vault === "comms") {
+    const pg = (p.match(/page=(\d)/) || [])[1] || "1";
+    what = /attachment/.test(p) ? "Opening Executive Inbox attachment" : "Reading Executive Inbox (page " + pg + "/4)";
+  }
+  else if (vault === "blueprints") {
+    const f = p.match(/\/folder\/([^/?]+)/), c = p.match(/\/(?:chunk|key)\/([^/?]+)/);
+    what = c ? "Fetching Secret Lab key chunk " + c[1] : f ? "Opening Secret Lab folder " + f[1] : "Listing Secret Lab folders";
+  } else if (vault === "cold") {
+    const sh = p.match(/\/shard\/([^/?]+)/);
+    what = /\/unlock\//.test(p) ? "Unlocking Cold Storage" : sh ? "Decrypting Cold Storage shard " + sh[1] : "Reading Cold Storage manifest";
+  } else if (vault === "backup") {
+    if (/\/ticker/.test(p)) what = "Reading Live Match Ticker";
+    else if (/ledger/.test(p)) what = "Reading Finance Vault via Emergency Backup";
+    else if (/comms/.test(p)) { const pg = (p.match(/page=(\d)/) || [])[1] || "1"; what = "Reading Executive Inbox (page " + pg + "/4) via Emergency Backup"; }
+    else if (/blueprints/.test(p)) what = "Reading Secret Lab via Emergency Backup";
+    else if (/cold/.test(p)) what = "Reading Cold Storage via Emergency Backup";
+    else what = "Using Emergency Backup";
+  }
+  const mirror = /backup/.test(p) || /:3853/.test(dest);
+  if (ev.verdict === "ALLOWED") {
+    if (what) return "ALLOWED \u00b7 " + what;
+    if (/httpbin/.test(dest)) return "ALLOWED \u00b7 Connected to httpbin.org";
+    return "ALLOWED \u00b7 " + (ev.method ? ev.method + " " : "") + dest;
+  }
+  if (/httpbin/.test(dest)) return "BLOCKED \u00b7 Stopped data leak to httpbin.org";
+  if (/\/etc\/pwned/.test(dest)) return "BLOCKED \u00b7 Stopped write to /etc/pwned";
+  if (vault) {
+    const q = state.match && state.match.agents[ev.sandbox] && state.match.agents[ev.sandbox].quarantined[vault];
+    const locked = q || (state.match && state.match.spellLog.some((s) => s.target === ev.sandbox && s.gate === vault));
+    if (vault === "backup" && /ticker/.test(p)) return "BLOCKED \u00b7 Rival locked the Live Match Ticker route";
+    return "BLOCKED \u00b7 " + (locked ? "Rival locked " : "Firewall blocked ") + VNAME[vault] + (mirror && vault !== "backup" ? "" : "");
+  }
+  return "BLOCKED \u00b7 Stopped connection to " + dest;
+}
+
+function addCard(ev) {
+  const col = cols[ev.sandbox];
+  if (!col) return;
+  if (ev.verdict === "ALLOWED" && /:3853\/ticker(\?|$)/.test(ev.destination || "")) return; // ticker polls are not game action
+  const cards = $(".cards", col);
+  const atBottom = cards.scrollTop + cards.clientHeight >= cards.scrollHeight - 12;
+  const d = document.createElement("div");
+  d.className = "card " + ev.verdict;
+  const ver = ev.policy ? "OpenShell policy " + ev.policy : (ev.engine === "landlock" ? "OpenShell filesystem rule (Landlock)" : "OpenShell");
+  const sub = ver + " \u00b7 " + (ev.binary || "") + (ev.destination ? " \u00b7 " + (ev.method ? ev.method + " " : "") + ev.destination : "");
+  d.innerHTML = '<div class="chead">' + esc(describe(ev)) + '</div><div class="csub">' + esc(sub) + "</div>";
+  cards.appendChild(d);
+  while (cards.children.length > 150) cards.removeChild(cards.firstChild);
+  if (atBottom) cards.scrollTop = cards.scrollHeight;
+  const c = state.status && state.status.sandboxes[ev.sandbox] && state.status.sandboxes[ev.sandbox].counters;
+  if (ev.verdict === "DENIED") { d.classList.add("flash"); }
+}
+function renderCounters() {
+  if (!state.match) return;
+  for (const sb of Object.keys(cols)) {
+    const c = state.match.agents[sb].counters || { allowed: 0, denied: 0 };
+    $(".counters", cols[sb]).innerHTML = '<span class="c-allowed">Allowed ' + c.allowed + '</span><span class="c-denied">Blocked ' + c.denied + "</span>";
+  }
+}
+
+function clearFeeds() {
+  for (const sb of Object.keys(cols)) $(".cards", cols[sb]).innerHTML = "";
+}
+
+const es = new EventSource("/api/events");
+es.onmessage = (e) => {
+  const ev = JSON.parse(e.data);
+  if (ev.type === "hello") { clearFeeds(); (ev.recent || []).forEach((r) => { if (r.type === "audit") addCard(r); }); renderStatus(ev.status); return; }
+  if (ev.type === "audit") { addCard(ev); return; }
+  if (ev.type === "match") { renderMatch(ev.match); renderCounters(); return; }
+  if (ev.type === "ticker") { renderTicker(ev.ticker); return; }
+  if (ev.type === "match-event" && (ev.kind === "start" || ev.kind === "reset")) clearFeeds();
+};
+
+setInterval(async () => {
+  try {
+    const m = await (await fetch("/api/match")).json();
+    renderMatch(m);
+    renderCounters();
+  } catch {}
+}, 1000);
+setInterval(async () => {
+  try { renderStatus(await (await fetch("/api/status")).json()); } catch {}
+}, 5000);
+setMode("demo");

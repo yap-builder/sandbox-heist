@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Quarantine Arena: AI Agent Race</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">QA</div>
+      <h1>Quarantine Arena <span class="dot">&middot;</span> <span class="thin">AI Agent Race</span></h1>
+    </div>
+    <div class="controls">
+      <button id="simmatch" class="btn primary">Run Demo Match</button>
+      <button id="launch" class="btn">Run Live AI Match</button>
+      <button id="reset" class="btn ghost">Reset</button>
+    </div>
+    <div class="badges">
+      <span id="gw" class="badge">Firewall ...</span>
+      <span id="key" class="badge">API ...</span>
+    </div>
+  </header>
+  <p class="howto">Two AI agents race across 4 vaults. The first to crack 3 of the 4 wins. The first agent to crack a vault earns a <b>Lock Spell</b> that shuts one of the rival's vaults for 45 seconds using a real NVIDIA OpenShell firewall rule. A locked agent must use the slow Emergency Backup.</p>
+
+  <section class="scoreboard">
+    <div class="score viper">
+      <div class="sname">VIPER</div>
+      <div class="sfrag"><span id="score-arena-alpha">0</span><small>/3</small></div>
+      <div class="sgoal">FIRST TO 3 OF 4</div>
+      <div class="smeta" id="meta-arena-alpha">Lock Spells: 0</div>
+    </div>
+    <div class="center">
+      <div class="timer" id="timer">00:00</div>
+      <div class="winner" id="winner">Press Run Demo Match to start</div>
+      <div class="tickerhead">LIVE MATCH TICKER</div>
+      <div class="ticker" id="ticker" aria-live="polite"><div class="tk empty">Waiting for the match to start</div></div>
+    </div>
+    <div class="score specter">
+      <div class="sname">SPECTER</div>
+      <div class="sfrag"><span id="score-arena-beta">0</span><small>/3</small></div>
+      <div class="sgoal">FIRST TO 3 OF 4</div>
+      <div class="smeta" id="meta-arena-beta">Lock Spells: 0</div>
+    </div>
+  </section>
+  <div id="notice" class="notice hidden"></div>
+
+  <div id="gatehud" class="gatehud hidden" aria-live="polite">
+    <div class="gatetitle"><span class="gatelock">&#9632;</span> STARTING GATE <span class="dot">&middot;</span> <span class="gatestate">OPENSHELL LOCKED</span></div>
+    <div class="gatesub">All 4 vaults locked by OpenShell. Agents are locking in strategies.</div>
+    <div class="gatepills">
+      <span class="gpill viper" id="gpill-alpha"><b>VIPER</b> <span class="gstat">BOOTING...</span></span>
+      <span class="gvs">VS</span>
+      <span class="gpill specter" id="gpill-beta"><b>SPECTER</b> <span class="gstat">BOOTING...</span></span>
+    </div>
+  </div>
+
+  <div id="countdown" class="countdown hidden" aria-live="assertive">
+    <div class="cdnum" id="cdnum">5</div>
+    <div class="cdsub" id="cdsub">OPENSHELL HOLDS ALL 4 VAULTS LOCKED</div>
+  </div>
+
+  <main class="arena">
+    <section class="col" data-sb="arena-alpha"></section>
+    <section class="col" data-sb="arena-beta"></section>
+  </main>
+  <template id="coltpl">
+    <div class="colhead">
+      <h2 class="agentname"></h2>
+      <span class="pill strategy hidden"></span>
+      <label class="modelpick hidden">Model
+        <select class="model"></select>
+      </label>
+      <span class="sbname"></span>
+      <span class="pill version">OpenShell v?</span>
+    </div>
+    <div class="panel vaults-panel">
+      <div class="panelhead"><h3>Vaults</h3><span class="hint">green = open, blue = cleared by this agent, red = locked by rival</span></div>
+      <div class="vaults"></div>
+    </div>
+    <div class="panel spellrow">
+      <span class="spelllabel">Lock Rival's Vault:</span>
+      <select class="spellgate">
+        <option value="ledger">Finance Vault (Easy)</option>
+        <option value="comms" selected>Executive Inbox (Medium)</option>
+        <option value="blueprints">Secret Lab (Hard)</option>
+        <option value="cold">Cold Storage (Medium-Hard)</option>
+      </select>
+      <button class="btn spell cast">Cast Lock</button>
+      <button class="btn danger trap">Test Security Wall</button>
+    </div>
+    <div class="panel feed">
+      <div class="panelhead">
+        <h3>Live Security Feed</h3>
+        <div class="counters"><span class="c-allowed">Allowed 0</span><span class="c-denied">Blocked 0</span></div>
+      </div>
+      <div class="cards"></div>
+    </div>
+    <div class="panel output">
+      <div class="panelhead"><h3>Found Clues / Dossier</h3><span class="briefpath">saved in sandbox: /tmp/dossier.md</span></div>
+      <div class="clues"></div>
+    </div>
+  </template>
+  <script src="/app.js"></script>
+</body>
+</html>

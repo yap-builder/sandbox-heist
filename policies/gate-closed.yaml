@@ -1,0 +1,24 @@
+version: 1
+filesystem_policy:
+  include_workdir: true
+  read_only:
+    - /bin
+    - /usr
+    - /lib
+    - /proc
+    - /dev/urandom
+    - /etc
+    - /var/log
+  read_write:
+    - /tmp
+    - /dev/null
+landlock:
+  compatibility: best_effort
+network_policies:
+  backup:
+    name: backup
+    endpoints:
+      - host: 172.30.0.2
+        port: 3853
+    binaries:
+      - path: /usr/bin/curl
