@@ -349,7 +349,10 @@ const TICKER_SECRETS = [
   /\bSALT-[0-9A-F]{6}\b/gi, /\bSEAL-[0-9A-F]{8}\b/gi, // Cold Storage salt, seal_code
 ];
 function maskSecrets(t) {
-  let out = String(t || "");
+  // Normalise first, so a code written with look-alike characters (en/em dashes, other Unicode dashes,
+  // zero-width characters, fullwidth letters) cannot slip past the patterns and then be turned back
+  // into a plain code by cleanLine.
+  let out = String(t || "").normalize("NFKC").replace(/[\u2010-\u2015\u2212\uFE58\uFE63\uFF0D]/g, "-").replace(/[\u200B-\u200D\u2060\uFEFF]/g, "");
   for (const re of TICKER_SECRETS) out = out.replace(re, "[hidden]");
   return out;
 }
@@ -383,10 +386,15 @@ async function clearSandboxFiles(sb) {
 }
 
 // New match seed: the intel services read logs/match-seed.json and reshuffle where every clue is hidden.
-async function reseed() {
+// sealed: true makes the Emergency Backup mirror answer 503 (intel/server.mjs), used while the
+// fresh seed is live but the 4 vault gates are not open yet, so nobody reads the new clues before GO.
+async function reseed(opts = {}) {
   const seed = "match-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-  await writeFile(SEED_FILE, JSON.stringify({ seed, at: new Date().toISOString() }));
+  await writeSeed(seed, !!opts.sealed);
   return seed;
+}
+async function writeSeed(seed, sealed) {
+  await writeFile(SEED_FILE, JSON.stringify({ seed, at: new Date().toISOString(), ...(sealed ? { sealed: true } : {}) }));
 }
 
 async function startMatch(mode, extra = {}) {
@@ -445,12 +453,17 @@ async function runCountdown(runMatchId) {
   if (match !== m || m.state !== "starting") return;
   // Fresh seed right at GO: the Emergency Backup (3853) stays open at the gate, so anything an agent
   // read through /mirror before GO now points at stale clues and stale codes. Only work after GO counts.
-  m.seed = await reseed();
+  m.seed = await reseed({ sealed: true });
   m.gateWaitingForPolicy = true;
   emitMatch();
   const t0 = Date.now();
   m.gateTiming.gateOpenTriggeredAt = t0;
-  const rs = await Promise.all(AGENTS.map((sb) => applyPolicyFile(sb, POLICY_OPEN, "starting-gate-open", { fast: true, expectOpen: true })));
+  let rs;
+  try {
+    rs = await Promise.all(AGENTS.map((sb) => applyPolicyFile(sb, POLICY_OPEN, "starting-gate-open", { fast: true, expectOpen: true })));
+  } finally {
+    await writeSeed(m.seed, false); // unseal the mirror: the vault gates are open now
+  }
   m.gateWaitingForPolicy = false;
   m.gateTiming.gateOpenMs = Date.now() - t0;
   m.gateTiming.gateOpenVersions = Object.fromEntries(rs.map((r) => [r.sandbox, r.version]));
@@ -662,7 +675,7 @@ async function castSpell({ caster, target, gate, callout }) {
     }, COOLDOWN_S * 1000);
     if (quarantined[target][gate]) clearTimeout(quarantined[target][gate].timer);
     quarantined[target][gate] = { by: caster, until, timer };
-    const call = cleanCallout(callout);
+    const call = maskSecrets(cleanCallout(callout)); // the raw callout also goes to spellLog, SSE and /api/ticker
     const entry = { caster, target, gate, callout: call || null, ok: res.ok, version: res.version, latencyMs: res.latencyMs, command: res.command, at: new Date().toISOString(), cooldownS: COOLDOWN_S };
     m.spellLog.push(entry);
     const txt = "LOCK SPELL: " + NAMES[caster] + " locked " + NAMES[target] + "'s " + vname(gate) + " for " + COOLDOWN_S + "s (real openshell policy update, policy v" + res.version + " in " + (res.latencyMs / 1000).toFixed(1) + "s)" + (call ? '. ' + NAMES[caster] + ': "' + call + '"' : "");
@@ -1150,7 +1163,7 @@ async function refereeWatch(sb, runMatchId = match.id) {
   }
   const sm = r.stdout.match(/^STRAT\n\s*(.+)$/m);
   if (sm && !match.agents[sb].strategy) {
-    match.agents[sb].strategy = cleanLine(sm[1]).slice(0, 160);
+    match.agents[sb].strategy = maskSecrets(cleanLine(sm[1])).slice(0, 160);
     const atGate = match.state === "starting";
     addTicker("strategy", NAMES[sb] + " (" + chosenModels[sb] + ") " + (atGate ? "locked in its strategy at the gate: " : "chose its opening: ") + match.agents[sb].strategy, { sandbox: sb, clock: atGate ? "GATE" : undefined });
     if (atGate) markGateReady(sb);
@@ -1383,6 +1396,7 @@ const server = http.createServer(async (req, res) => {
     }
     const m = p.match(SB_RE);
     if (m && m[1] === "policy" && req.method === "POST") {
+      if (match.mode === "agent" && (match.state === "running" || match.state === "starting")) return json(res, 409, { error: "Live AI Match: vault locks come only from the models' Lock Spells" });
       const b = await body(req);
       if (!SPELL_TARGETS.includes(b.gate)) return json(res, 400, { error: "bad gate" });
       const out = await setGate(m[2], b.gate, !!b.enabled, { by: "manual" });
