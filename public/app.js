@@ -57,6 +57,8 @@ function setMode(mode) {
     const col = cols[sb];
     $(".strategy", col).classList.remove("hidden"); // shown in Demo mode and in Live AI mode (agent's own choice)
     $(".modelpick", col).classList.toggle("hidden", mode !== "live");
+    // Live AI Match: the models cast their own Lock Spells, so the manual cast controls are hidden.
+    for (const el of col.querySelectorAll(".spelllabel, .spellgate, .cast")) el.classList.toggle("hidden", mode === "live");
   }
 }
 
