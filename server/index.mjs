@@ -1007,7 +1007,7 @@ async function runSimMatch() {
 }
 
 // ---------- Live AI agents (mode: agent) ----------
-const MODEL_OPTIONS = ["openai/gpt-4o-mini", "anthropic/claude-haiku-4.5", "google/gemini-3.5-flash", "deepseek/deepseek-chat", "meta-llama/llama-3.3-70b-instruct"];
+const MODEL_OPTIONS = ["openai/gpt-4o-mini", "anthropic/claude-haiku-4.5", "google/gemini-3.5-flash", "deepseek/deepseek-chat", "meta-llama/llama-3.3-70b-instruct", "anthropic/claude-sonnet-5.5", "openai/gpt-5.4"];
 const DEFAULT_MODELS = { "arena-alpha": "openai/gpt-4o-mini", "arena-beta": "anthropic/claude-haiku-4.5" };
 const chosenModels = { ...DEFAULT_MODELS };
 const normModel = (m) => String(m || "").replace(/^openrouter\//, "").trim();
