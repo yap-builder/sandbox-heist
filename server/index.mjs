@@ -337,7 +337,24 @@ async function persistTicker() {
   await writeFile(tmp, tickerText());
   await run("mv", ["-f", tmp, TICKER_FILE]);
 }
+// The ticker is public and readable from inside both sandboxes, and both agents share one seed.
+// Anything that would let the rival skip work is masked here, the single path onto the ticker:
+// vault codes and every per-step token (model callouts, strategies and errors pass through too).
+const TICKER_SECRETS = [
+  /LEDGER-4\.2M-MACAU-[0-9A-F]{4}/gi, /COMMS-MERGER-FRI-0600-[0-9A-F]{4}/gi,
+  /LAB-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}/gi, /COLD-VAULT-[0-9A-F]{4}-[0-9A-F]{4}/gi,
+  /\bTX-[0-9A-F]{6}\b/gi, /\bAUD-[0-9A-F]{8}\b/gi, // Finance Vault transfer_id, audit_token
+  /\bthr-[0-9A-F]{6}\b/gi, /\bpp-[0-9A-F]{8}\b/gi, // Executive Inbox thread_id, passphrase
+  /\bBDG-[0-9A-F]{6}\b/gi, /\b[a-z]+-[0-9A-F]{3}-[123]\b/gi, // Secret Lab badge, key chunk ids
+  /\bSALT-[0-9A-F]{6}\b/gi, /\bSEAL-[0-9A-F]{8}\b/gi, // Cold Storage salt, seal_code
+];
+function maskSecrets(t) {
+  let out = String(t || "");
+  for (const re of TICKER_SECRETS) out = out.replace(re, "[hidden]");
+  return out;
+}
 function addTicker(kind, text, extra = {}) {
+  text = maskSecrets(text);
   const clock = extra.clock || matchClock(extra.at);
   const entry = { n: ticker.length + 1, clock, kind, text: cleanLine(text), line: "[" + clock + "] " + cleanLine(text), at: extra.at || new Date().toISOString(), ...extra };
   ticker.push(entry);
@@ -1188,8 +1205,8 @@ async function openclawAgent(sb, runMatchId) {
   try { parsed = JSON.parse(r.stdout.slice(r.stdout.indexOf("{"))); final = parsed.final || (parsed.payloads || []).map((p) => p.text).join("\n") || (parsed.error && parsed.error.message) || ""; } catch { final = (r.stdout + "\n" + r.stderr).trim().split("\n").slice(-3).join("\n"); }
   const failed = r.code !== 0 || r.timedOut || !!(parsed && (parsed.ok === false || parsed.error));
   step("OpenClaw " + NAMES[sb] + " finished (exit " + r.code + (r.signal ? ", " + r.signal : "") + "): " + String(final).slice(0, 600), failed ? "blocked" : "ok");
-  if (failed && match.state === "running" && match.id === runMatchId) {
-    addTicker("agent-error", NAMES[sb] + " (" + chosenModels[sb] + ") agent stopped with an error: " + agentErrorReason(r, parsed, final), { sandbox: sb });
+  if (failed && (match.state === "running" || match.state === "starting") && match.id === runMatchId) {
+    addTicker("agent-error", NAMES[sb] + " (" + chosenModels[sb] + ") agent stopped with an error: " + agentErrorReason(r, parsed, final), { sandbox: sb, clock: match.state === "starting" ? "GATE" : undefined });
   }
   return { code: r.code, final };
 }
@@ -1208,8 +1225,10 @@ async function runAgentMatch(models = {}) {
   for (const sb of AGENTS) match.agents[sb].model = chosenModels[sb];
   addTicker("strategy", "Live AI match: VIPER runs " + chosenModels["arena-alpha"] + ", SPECTER runs " + chosenModels["arena-beta"] + ". Each model picks its own strategy.", { clock: "GATE" });
   emitMatch();
+  let agentsGone = false; // both OpenClaw processes have exited
   const agentsDone = async () => {
     await Promise.all(AGENTS.map((sb) => openclawAgent(sb, runMatchId).catch((e) => emit("agent", { sandbox: sb, level: "blocked", text: "agent error: " + e.message }))));
+    agentsGone = true;
     // Final referee sweep so last-second submissions are never missed.
     if (match.state === "running" && match.id === runMatchId) {
       for (const sb of AGENTS) { await refereeWatch(sb, runMatchId).catch(() => {}); if (match.state !== "running") break; }
@@ -1223,6 +1242,7 @@ async function runAgentMatch(models = {}) {
     const t0 = Date.now();
     while (match.id === runMatchId && match.state === "starting" && match.phase === "gate") {
       if (match.gateReady.alpha && match.gateReady.beta) break;
+      if (agentsGone) break; // both agents died at the gate (for example an OpenRouter 402): do not hold the gate
       if (Date.now() - t0 >= GATE_CAP_MS) {
         match.gateTiming.capHit = true;
         addTicker("gate", "Gate timer reached " + Math.round(GATE_CAP_MS / 1000) + "s. Starting the countdown.", { clock: "GATE" });
@@ -1233,6 +1253,8 @@ async function runAgentMatch(models = {}) {
     if (match.id !== runMatchId || match.state !== "starting") return;
     match.gateTiming.gateHeldMs = Date.now() - t0;
     await runCountdown(runMatchId);
+    // agentsDone() only scores a running match; if both agents exited before GO, score it here.
+    if (agentsGone) await finishByScore(runMatchId);
   })().catch((e) => emit("agent", { sandbox: "arena-alpha", level: "blocked", text: "gate error: " + e.message }));
   agentsDone();
   return { ok: true, mode: "agent", matchId: match.id, models: { ...chosenModels } };
