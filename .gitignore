@@ -21,3 +21,4 @@ openclaw/*/workspace/
 openclaw/*/memory/
 openclaw/*/extensions/
 openclaw/*/plugin-skills/
+.runtime/

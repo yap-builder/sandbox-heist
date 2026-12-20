@@ -6,7 +6,9 @@
 //   cold       Cold Storage     MEDIUM-HARD  port 3854   3 steps: /cold/manifest -> /cold/shard/<id> -> /cold/unlock/<seal>
 // Every step after the first needs a token handed out by the previous step, so no vault can be dumped in one call.
 import { readFileSync } from "node:fs";
-const SEED_FILE = "/workspace/quarantine-arena/logs/match-seed.json";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+const SEED_FILE = path.join(process.env.ARENA_LOGS_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../logs"), "match-seed.json");
 // Used by the intel services (intel/server.mjs) and by the Arena Referee (server/index.mjs),
 // which verifies codes in-process so no verify endpoint is exposed to the sandboxes.
 function hashStr(s) { let h = 2166136261; for (const c of String(s)) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }

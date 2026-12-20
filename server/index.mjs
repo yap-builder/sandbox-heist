@@ -17,7 +17,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PUBLIC = path.join(ROOT, "public");
 const LOGS = path.join(ROOT, "logs");
-const SMOKE = process.env.OPENSHELL_SMOKE_DIR || "/workspace/openclaw-smoke-test";
+const SMOKE = process.env.OPENSHELL_SMOKE_DIR || (existsSync(path.join(ROOT, ".runtime/v012/usr/bin/openshell")) ? path.join(ROOT, ".runtime") : "/workspace/openclaw-smoke-test");
 const OS_BIN_DIR = path.join(SMOKE, "v012/usr/bin");
 const OPENSHELL = path.join(OS_BIN_DIR, "openshell");
 const OPENCLAW_PKG = path.join(SMOKE, "openclaw/node_modules/openclaw/openclaw.mjs");

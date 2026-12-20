@@ -10,7 +10,9 @@
 import http from "node:http";
 import { readFileSync } from "node:fs";
 
-const LOGS = "/workspace/quarantine-arena/logs";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+const LOGS = process.env.ARENA_LOGS_DIR || path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../logs");
 const TICKER_FILE = LOGS + "/match-ticker.txt";
 const MIRROR_DELAY_MS = Number(process.env.MIRROR_DELAY_MS || 900);
 

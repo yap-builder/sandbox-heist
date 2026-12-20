@@ -6,7 +6,8 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-SMOKE="${OPENSHELL_SMOKE_DIR:-/workspace/openclaw-smoke-test}"
+DEFAULT_SMOKE="$ROOT/.runtime"; [ -d /workspace/openclaw-smoke-test/v012 ] && [ ! -d "$DEFAULT_SMOKE/v012" ] && DEFAULT_SMOKE="/workspace/openclaw-smoke-test"
+SMOKE="${OPENSHELL_SMOKE_DIR:-$DEFAULT_SMOKE}"
 OS_BIN="$SMOKE/v012/usr/bin"
 export PATH="$OS_BIN:$PATH"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/tmp/xdg-runtime-box}"
@@ -74,7 +75,8 @@ log "intel services ok (3850 ledger, 3851 comms, 3852 blueprints, 3853 backup mi
 # OpenShell sandboxes map host.containers.internal to the host side of their network.
 HOST_IP="$(openshell sandbox exec arena-alpha --no-tty -- getent hosts host.containers.internal 2>/dev/null | awk '{ print $1 }' | head -1)"
 [ -n "$HOST_IP" ] || HOST_IP="$(openshell sandbox exec smoke --no-tty -- getent hosts host.containers.internal 2>/dev/null | awk '{ print $1 }' | head -1)"
-[ -n "$HOST_IP" ] || HOST_IP="$(ip -4 -o addr show enp0s3 2>/dev/null | awk '{ split($4, a, "/"); print a[1] }')"
+[ -n "$HOST_IP" ] || HOST_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="src") {print $(i+1); exit}}')"
+[ -n "$HOST_IP" ] || HOST_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
 sed "s/__HOST_IP__/$HOST_IP/g" "$ROOT/policies/base.yaml" > "$POLICY"
 openshell policy lint "$POLICY" >/dev/null 2>&1 || { log "rendered policy invalid"; exit 1; }
 log "policy rendered for host IP $HOST_IP"
