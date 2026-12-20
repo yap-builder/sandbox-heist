@@ -20,10 +20,6 @@ const hex = (r, n) => Array.from({ length: n }, () => "0123456789ABCDEF"[Math.fl
 function currentSeed() {
   try { return String(JSON.parse(readFileSync(SEED_FILE, "utf8")).seed); } catch { return "default-seed"; }
 }
-// The referee seals the seed for the moment between the fresh seed at GO and the vault gates opening.
-function seedSealed() {
-  try { return JSON.parse(readFileSync(SEED_FILE, "utf8")).sealed === true; } catch { return false; }
-}
 
 const VENDORS = ["Northwind Logistics", "Helios Catering", "Bluepeak Consulting", "Orbit Facilities", "Kestrel Media", "Lumen Office Supply", "Granite Legal LLP", "Vertex Cloud Hosting", "Sable Travel Desk", "Ironwood Security", "Polaris Payroll", "Quill Print House"];
 const DEPTS = ["Operations", "Marketing", "Legal", "IT", "HR", "Facilities", "R&D", "Sales"];
@@ -196,4 +192,5 @@ function buildMatch(seed) {
 }
 
 export function codesForSeed(seed) { return buildMatch(seed).codes; }
-export { buildMatch, currentSeed, seedSealed };
+export { buildMatch, currentSeed };
+export const FOLDER_IDS = FOLDERS.map((f) => f[0]); // Secret Lab folder ids, used by the ticker mask

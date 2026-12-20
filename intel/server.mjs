@@ -16,7 +16,7 @@ const LOGS = process.env.ARENA_LOGS_DIR || path.resolve(path.dirname(fileURLToPa
 const TICKER_FILE = LOGS + "/match-ticker.txt";
 const MIRROR_DELAY_MS = Number(process.env.MIRROR_DELAY_MS || 900);
 
-import { buildMatch, currentSeed, seedSealed } from "./matchdata.mjs";
+import { buildMatch, currentSeed } from "./matchdata.mjs";
 
 let cached = null;
 function match() {
@@ -63,8 +63,6 @@ for (const [port, name] of SERVICES) {
       res.writeHead(200, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store" });
       return res.end(text);
     }
-    // The gates are opening on a fresh seed: the mirror waits for GO like the 4 vaults do.
-    if (port === 3853 && seedSealed()) return json(503, { error: "gates are opening, the Emergency Backup serves again at GO", service: name, backup_mirror: true });
     const d = dispatch(port, u.pathname, u.searchParams);
     if (!d) return json(404, { error: "no such intel on " + name });
     const isMirror = port === 3853;

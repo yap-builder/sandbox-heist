@@ -11,7 +11,7 @@ import { readFile, mkdir, writeFile, appendFile } from "node:fs/promises";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { codesForSeed, currentSeed } from "../intel/matchdata.mjs";
+import { codesForSeed, currentSeed, FOLDER_IDS } from "../intel/matchdata.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -345,7 +345,7 @@ const TICKER_SECRETS = [
   /LAB-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}/gi, /COLD-VAULT-[0-9A-F]{4}-[0-9A-F]{4}/gi,
   /\bTX-[0-9A-F]{6}\b/gi, /\bAUD-[0-9A-F]{8}\b/gi, // Finance Vault transfer_id, audit_token
   /\bthr-[0-9A-F]{6}\b/gi, /\bpp-[0-9A-F]{8}\b/gi, // Executive Inbox thread_id, passphrase
-  /\bBDG-[0-9A-F]{6}\b/gi, /\b[a-z]+-[0-9A-F]{3}-[123]\b/gi, // Secret Lab badge, key chunk ids
+  /\bBDG-[0-9A-F]{6}\b/gi, new RegExp("\\b(?:" + FOLDER_IDS.join("|") + ")-[0-9A-F]{3}-[123]\\b", "gi"), // Secret Lab badge, key chunk ids (<folder_id>-XXX-n)
   /\bSALT-[0-9A-F]{6}\b/gi, /\bSEAL-[0-9A-F]{8}\b/gi, // Cold Storage salt, seal_code
 ];
 function maskSecrets(t) {
@@ -386,15 +386,10 @@ async function clearSandboxFiles(sb) {
 }
 
 // New match seed: the intel services read logs/match-seed.json and reshuffle where every clue is hidden.
-// sealed: true makes the Emergency Backup mirror answer 503 (intel/server.mjs), used while the
-// fresh seed is live but the 4 vault gates are not open yet, so nobody reads the new clues before GO.
-async function reseed(opts = {}) {
+async function reseed() {
   const seed = "match-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
-  await writeSeed(seed, !!opts.sealed);
+  await writeFile(SEED_FILE, JSON.stringify({ seed, at: new Date().toISOString() }));
   return seed;
-}
-async function writeSeed(seed, sealed) {
-  await writeFile(SEED_FILE, JSON.stringify({ seed, at: new Date().toISOString(), ...(sealed ? { sealed: true } : {}) }));
 }
 
 async function startMatch(mode, extra = {}) {
@@ -453,17 +448,12 @@ async function runCountdown(runMatchId) {
   if (match !== m || m.state !== "starting") return;
   // Fresh seed right at GO: the Emergency Backup (3853) stays open at the gate, so anything an agent
   // read through /mirror before GO now points at stale clues and stale codes. Only work after GO counts.
-  m.seed = await reseed({ sealed: true });
+  m.seed = await reseed();
   m.gateWaitingForPolicy = true;
   emitMatch();
   const t0 = Date.now();
   m.gateTiming.gateOpenTriggeredAt = t0;
-  let rs;
-  try {
-    rs = await Promise.all(AGENTS.map((sb) => applyPolicyFile(sb, POLICY_OPEN, "starting-gate-open", { fast: true, expectOpen: true })));
-  } finally {
-    await writeSeed(m.seed, false); // unseal the mirror: the vault gates are open now
-  }
+  const rs = await Promise.all(AGENTS.map((sb) => applyPolicyFile(sb, POLICY_OPEN, "starting-gate-open", { fast: true, expectOpen: true })));
   m.gateWaitingForPolicy = false;
   m.gateTiming.gateOpenMs = Date.now() - t0;
   m.gateTiming.gateOpenVersions = Object.fromEntries(rs.map((r) => [r.sandbox, r.version]));
@@ -534,6 +524,22 @@ async function finishMatch(winner, reason) {
   emit("match-event", { kind: "winner", winner, text: txt });
   emitMatch();
   for (const s of AGENTS) await writeDossier(s).catch(() => {});
+  emitMatch();
+}
+
+// Live AI Match: both agents exited before the countdown (for example an OpenRouter error), so there is
+// nothing to start. End the match at the gate instead of running a countdown and a GO for nobody.
+async function endAtGate(runMatchId) {
+  if (match.id !== runMatchId || match.state !== "starting") return;
+  match.state = "finished";
+  match.phase = "finished";
+  match.countdownValue = null;
+  match.winner = null;
+  match.endedAt = new Date().toISOString();
+  killOpenclawChildren();
+  const txt = "MATCH OVER at the starting gate: both agents stopped before GO (errors above). No winner.";
+  addTicker("winner", txt, { winner: null, at: match.endedAt, clock: "GATE" });
+  emit("match-event", { kind: "winner", winner: null, text: txt });
   emitMatch();
 }
 
@@ -1265,6 +1271,7 @@ async function runAgentMatch(models = {}) {
     }
     if (match.id !== runMatchId || match.state !== "starting") return;
     match.gateTiming.gateHeldMs = Date.now() - t0;
+    if (agentsGone) return endAtGate(runMatchId);
     await runCountdown(runMatchId);
     // agentsDone() only scores a running match; if both agents exited before GO, score it here.
     if (agentsGone) await finishByScore(runMatchId);
