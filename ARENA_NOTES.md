@@ -63,6 +63,11 @@ Every vault uses a randomized per-match seed (`logs/match-seed.json`). Steps 2 a
   - GPT-5.5 hit OpenRouter HTTP `402` (upfront credit reservation at `$30/M` output exceeded remaining key balance).
 - **Claude Sonnet 5.5 vs Claude Opus 5.5:** SPECTER (`anthropic/claude-opus-5.5`) solo-swept **3 to 0 in 16.9s**.
   - Sonnet hit OpenRouter HTTP `402` at `00:04` due to concurrent in-flight credit reservation with Opus.
+- **Gemini 3.5 Flash vs GPT-4o mini:** VIPER (`google/gemini-3.5-flash`) beat SPECTER (`openai/gpt-4o-mini`) **3 to 1 in 32.0s**.
+  - No OpenRouter `402` errors; both models ran the full match.
+  - `00:08` both cleared Finance Vault. VIPER's first Lock Spell fizzled (SPECTER had already cleared Finance) and was refunded.
+  - `00:17` VIPER locked SPECTER's Executive Inbox for 45s; `00:26` VIPER locked SPECTER's Secret Lab for 45s (real `openshell policy` updates, `1.0s` each).
+  - `00:22` VIPER cleared Executive Inbox; `00:32` VIPER cleared Cold Storage to win.
 
 ## 7. Key Takeaways & Open Polish Items
 - **Spell duration:** Current 45s Lock Spell is too long for ~40s matches (basically permanent). **20s to 25s** lets locks expire mid-match and creates comeback windows.
