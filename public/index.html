@@ -31,7 +31,9 @@
 
   <section class="scoreboard">
     <div class="score viper">
-      <div class="sname">VIPER</div>
+      <div class="avatar big" id="av-arena-alpha"></div>
+      <div class="sname" id="sname-arena-alpha">VIPER</div>
+      <div class="ssub" id="ssub-arena-alpha"></div>
       <div class="sfrag"><span id="score-arena-alpha">0</span><small>/3</small></div>
       <div class="sgoal">FIRST TO 3 OF 4</div>
       <div class="smeta" id="meta-arena-alpha">Lock Spells: 0</div>
@@ -44,7 +46,9 @@
       <div class="ticker" id="ticker" aria-live="polite"><div class="tk empty">Waiting for the match to start</div></div>
     </div>
     <div class="score specter">
-      <div class="sname">SPECTER</div>
+      <div class="avatar big" id="av-arena-beta"></div>
+      <div class="sname" id="sname-arena-beta">SPECTER</div>
+      <div class="ssub" id="ssub-arena-beta"></div>
       <div class="sfrag"><span id="score-arena-beta">0</span><small>/3</small></div>
       <div class="sgoal">FIRST TO 3 OF 4</div>
       <div class="smeta" id="meta-arena-beta">Lock Spells: 0</div>
@@ -73,7 +77,8 @@
   </main>
   <template id="coltpl">
     <div class="colhead">
-      <h2 class="agentname"></h2>
+      <div class="avatar"></div>
+      <div class="namebox"><h2 class="agentname"></h2><div class="agentsub"></div></div>
       <span class="pill strategy hidden"></span>
       <label class="modelpick hidden">Model
         <select class="model"></select>

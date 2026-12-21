@@ -22,12 +22,14 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 
 const state = { match: null, status: null, ticker: [], mode: "demo", picked: { "arena-alpha": null, "arena-beta": null } };
 const cols = {};
+const avKey = {}; // last drawn callsign|model per agent
 
 for (const col of document.querySelectorAll(".col")) {
   const sb = col.dataset.sb;
   col.appendChild($("#coltpl").content.cloneNode(true));
   col.classList.add(sb === "arena-alpha" ? "viper" : "specter");
   $(".agentname", col).textContent = SBS[sb];
+  setAvatar(sb, null, null);
   $(".sbname", col).textContent = sb;
   $(".vaults", col).innerHTML = VAULTS.map(([g, name, tier, sub]) =>
     '<div class="vault" data-gate="' + g + '"><div class="vtop"><span class="vname">' + name + '</span><span class="tier t-' + g + '">' + tier + '</span></div>' +
@@ -169,7 +171,7 @@ function renderMatch(m) {
   const w = $("#winner");
   if (m.state === "finished" && m.winner) {
     const l = OPP[m.winner];
-    w.textContent = "Winner: " + SBS[m.winner] + " (" + m.agents[m.winner].count + "/3 vs " + m.agents[l].count + "/3)";
+    w.textContent = "Winner: " + (m.agents[m.winner].callsign ? m.agents[m.winner].callsign + " \u00b7 " : "") + SBS[m.winner] + " (" + m.agents[m.winner].count + "/3 vs " + m.agents[l].count + "/3)";
     w.className = "winner win " + (m.winner === "arena-alpha" ? "viper" : "specter");
   } else if (m.state === "finished" && !m.winner) {
     const [x, y] = ["arena-alpha", "arena-beta"].map((k) => m.agents[k].count);
@@ -212,6 +214,7 @@ function renderAgent(sb, m) {
   $("#score-" + sb).textContent = a.count;
   $("#meta-" + sb).textContent = "Lock Spells: " + a.spells + (a.spellsCast ? " (used " + a.spellsCast + ")" : "");
   $(".version", col).textContent = "OpenShell v" + (a.policyVersion ?? "?");
+  setAvatar(sb, a.callsign, m.mode === "agent" ? a.model : null);
   const strat = $(".strategy", col);
   if (m.mode === "agent") strat.textContent = a.strategy ? "Strategy: " + a.strategy : (m.phase === "gate" || m.phase === "countdown" ? "Strategy: booting at the gate..." : "Strategy: model decides");
   else if (m.mode === "sim-match" && a.strategy) strat.textContent = "Strategy: " + a.strategy;
@@ -425,4 +428,38 @@ function liftGateNow() {
     card.appendChild(d);
     d.animate([{ transform: "translateY(0)", opacity: 1 }, { transform: "translateY(-40px)", opacity: 0 }], { duration: 1400, easing: "ease-in" }).onfinish = () => d.remove();
   }
+}
+
+// ---------- Callsign + avatar: the model names itself at the gate; the avatar is drawn from that name ----------
+function nameHash(t) { let h = 2166136261; for (const ch of t) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
+function avatarSVG(name, sb) {
+  const h = nameHash(name || SBS[sb]), hue = h % 360, hue2 = (hue + 40 + (h >> 9) % 80) % 360;
+  const words = (name || SBS[sb]).split(" ").filter(Boolean);
+  const ini = esc((words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase());
+  const ring = sb === "arena-alpha" ? "var(--viper)" : "var(--specter)";
+  // a mirrored 5x3 pixel pattern from the name, behind the initials
+  let cells = "";
+  for (let y = 0; y < 5; y++) for (let x = 0; x < 3; x++) if ((h >> (y * 3 + x)) & 1) {
+    cells += '<rect x="' + (10 + x * 8) + '" y="' + (10 + y * 8) + '" width="8" height="8"/>';
+    if (x < 2) cells += '<rect x="' + (10 + (4 - x) * 8) + '" y="' + (10 + y * 8) + '" width="8" height="8"/>';
+  }
+  return '<svg viewBox="0 0 60 60" aria-hidden="true"><defs><linearGradient id="g' + h + '" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(' + hue + ',75%,55%)"/><stop offset="1" stop-color="hsl(' + hue2 + ',70%,35%)"/></linearGradient><clipPath id="c' + h + '"><circle cx="30" cy="30" r="27"/></clipPath></defs>' +
+    '<circle cx="30" cy="30" r="27" fill="url(#g' + h + ')"/><g clip-path="url(#c' + h + ')" fill="rgba(255,255,255,.16)">' + cells + '</g>' +
+    '<circle cx="30" cy="30" r="28" fill="none" stroke="' + ring + '" stroke-width="3"/>' +
+    '<text x="30" y="37" text-anchor="middle" font-size="19" font-weight="900" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" style="paint-order:stroke" stroke="rgba(0,0,0,.35)" stroke-width="3">' + ini + '</text></svg>';
+}
+function setAvatar(sb, callsign, model) {
+  const key = (callsign || "") + "|" + (model || "");
+  if (avKey[sb] === key) return;
+  const fresh = avKey[sb] !== undefined && callsign && !String(avKey[sb]).startsWith(callsign + "|");
+  avKey[sb] = key;
+  const col = cols[sb], svg = avatarSVG(callsign, sb);
+  const sub = callsign ? SBS[sb] + (model ? " \u00b7 " + model : "") : (model || "");
+  $(".avatar", col).innerHTML = svg;
+  $(".agentname", col).textContent = callsign || SBS[sb];
+  $(".agentsub", col).textContent = sub;
+  $("#av-" + sb).innerHTML = svg;
+  $("#sname-" + sb).textContent = callsign || SBS[sb];
+  $("#ssub-" + sb).textContent = sub;
+  if (fresh && !fxOff()) for (const el of [$(".avatar", col), $("#av-" + sb)]) el.animate([{ transform: "scale(.4) rotate(-20deg)", opacity: 0 }, { transform: "scale(1.15)", opacity: 1, offset: 0.6 }, { transform: "scale(1)" }], { duration: 650, easing: "ease-out" });
 }

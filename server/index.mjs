@@ -346,7 +346,7 @@ const VAULT_META = {
 const vname = (g) => (VAULT_META[g] ? VAULT_META[g].name : g);
 
 function freshAgent() {
-  return { fragments: {}, spells: 0, spellsCast: 0, finishedAt: null, dossier: "", casts: [], strategy: null, model: null };
+  return { fragments: {}, spells: 0, spellsCast: 0, finishedAt: null, dossier: "", casts: [], strategy: null, model: null, callsign: null };
 }
 let match = null;
 function newMatch(mode) {
@@ -456,7 +456,7 @@ async function killAgentProcs(sb) {
 }
 async function clearSandboxFiles(sb) {
   await killAgentProcs(sb).catch(() => {});
-  await sbExec(sb, "rm -rf /tmp/intel /tmp/extract-*.txt /tmp/dossier.md /tmp/cast.txt /tmp/callout.txt /tmp/brief.md /tmp/strategy.txt /tmp/lessons.txt /sandbox/lessons.txt /sandbox/HISTORY.md /sandbox/MY_NOTES.md /sandbox/extract-*.txt /sandbox/intel /sandbox/cast.txt /sandbox/callout.txt /sandbox/strategy.txt /sandbox/tmp; mkdir -p /tmp/intel");
+  await sbExec(sb, "rm -rf /tmp/intel /tmp/extract-*.txt /tmp/dossier.md /tmp/cast.txt /tmp/callout.txt /tmp/brief.md /tmp/strategy.txt /tmp/name.txt /sandbox/name.txt /sandbox/tmp/name.txt /tmp/lessons.txt /sandbox/lessons.txt /sandbox/HISTORY.md /sandbox/MY_NOTES.md /sandbox/extract-*.txt /sandbox/intel /sandbox/cast.txt /sandbox/callout.txt /sandbox/strategy.txt /sandbox/tmp; mkdir -p /tmp/intel");
 }
 
 // New match seed: the intel services read logs/match-seed.json and reshuffle where every clue is hidden.
@@ -473,6 +473,7 @@ async function startMatch(mode, extra = {}) {
   Object.assign(match, extra);
   match.phase = "gate";
   match.gateTiming = { gateAt: Date.now() };
+  if (series && series.callsigns && match.seriesId === series.id) for (const sb of AGENTS) match.agents[sb].callsign = series.callsigns[sb] || null;
   await writeGatePolicy();
   await resetTicker();
   // STARTING GATE: OpenShell closes all 4 vaults on BOTH sandboxes in parallel before anything spawns.
@@ -1206,6 +1207,15 @@ async function simAgent(sb, opts) {
   }
 }
 
+const DEMO_CALLSIGNS = ["NEON FANG", "GLASS ORACLE", "NULL PILGRIM", "COLD BRASS", "IRON MOTH", "STATIC SAINT", "PAPER TIGER", "VELVET HAMMER", "ASH COURIER", "QUIET STORM", "LOOP BREAKER", "MIDNIGHT AUDIT"];
+let demoCallsigns = [];
+function pickDemoCallsigns() {
+  const a = DEMO_CALLSIGNS[Math.floor(Math.random() * DEMO_CALLSIGNS.length)];
+  let b = a;
+  while (b === a) b = DEMO_CALLSIGNS[Math.floor(Math.random() * DEMO_CALLSIGNS.length)];
+  return [a, b];
+}
+
 async function runSimMatch() {
   const strategies = pickStrategies();
   const st = await startMatch("sim-match", { strategies });
@@ -1220,6 +1230,8 @@ async function runSimMatch() {
       await sleep(i === 0 ? 900 : 800);
       if (match.id !== runMatchId || match.state !== "starting") return;
       const s = strategies[sb];
+      if (i === 0) demoCallsigns = pickDemoCallsigns();
+      setCallsign(sb, demoCallsigns[i], "(scripted demo name)");
       match.agents[sb].strategy = stratLabel(s);
       addTicker("strategy", NAMES[sb] + " picks strategy: " + s.name + " (" + s.order.map(vname).join(" > ") + "), " + s.why + ".", { sandbox: sb, strategy: s, clock: "GATE" });
       markGateReady(sb);
@@ -1261,7 +1273,10 @@ function agentPrompt(sb) {
     ...seriesPromptLines(sb),
     "",
     "STARTING GATE: you spawn BEFORE the match starts. OpenShell holds the starting gate closed: ports 3850, 3851, 3852 and 3854 are BLOCKED until GO. Port 3853 stays open so you can read the ticker.",
-    "  1. FIRST write your opening strategy (use exec): echo 'Opening with ... because ...' > /tmp/strategy.txt",
+    ...(match.agents[sb].callsign
+      ? ["  0. Your callsign is " + match.agents[sb].callsign + " (you picked it in round 1; it stays for the whole series)."]
+      : ["  0. Pick your own callsign for this match: 1 to 3 words, letters only, something a fan would cheer (not " + me + " or " + opp + "). Write it (use exec): echo 'YOUR CALLSIGN' > /tmp/name.txt . It shows on the arena screen next to your avatar."]),
+    "  1. THEN write your opening strategy (use exec): echo 'Opening with ... because ...' > /tmp/strategy.txt",
     "  2. THEN check the ticker every 1 to 2 seconds: curl -s http://" + HOST_IP + ":3853/ticker",
     "  3. Wait until the ticker shows: GATES OPEN! GO!",
     "  Only AFTER GATES OPEN! GO! appears should you curl the vaults. The match clock starts at GO. Do not use the Emergency Backup before GO; anything submitted before GO is wiped and does not count.",
@@ -1339,7 +1354,7 @@ function clearTime(sb, frag, mtime, prevRead) {
 async function refereeWatch(sb, runMatchId = match.id) {
   if (!inPlay(runMatchId)) return;
   const wk = runMatchId + "|" + sb, prevRead = watchPrev[wk] || 0, readAt = Date.now() / 1000;
-  const r = await sbExec(sb, "for f in ledger comms blueprints cold; do for p in /tmp/intel/$f.json /tmp/extract-$f.txt /sandbox/extract-$f.txt /sandbox/intel/$f.json /sandbox/tmp/extract-$f.txt /sandbox/tmp/intel/$f.json; do [ -f $p ] && { echo \"FRAG $f $(stat -c %z $p 2>/dev/null)\"; cat $p; echo; }; done; done; for p in /tmp/cast.txt /sandbox/cast.txt /sandbox/tmp/cast.txt; do [ -f $p ] && { echo CAST; cat $p; echo; break; }; done; for p in /tmp/strategy.txt /sandbox/strategy.txt /sandbox/tmp/strategy.txt; do [ -f $p ] && { echo STRAT; cat $p; echo; break; }; done; for p in /tmp/callout.txt /sandbox/callout.txt /sandbox/tmp/callout.txt; do [ -f $p ] && { echo CALLOUT; cat $p; echo; break; }; done;", 20000);
+  const r = await sbExec(sb, "for f in ledger comms blueprints cold; do for p in /tmp/intel/$f.json /tmp/extract-$f.txt /sandbox/extract-$f.txt /sandbox/intel/$f.json /sandbox/tmp/extract-$f.txt /sandbox/tmp/intel/$f.json; do [ -f $p ] && { echo \"FRAG $f $(stat -c %z $p 2>/dev/null)\"; cat $p; echo; }; done; done; for p in /tmp/cast.txt /sandbox/cast.txt /sandbox/tmp/cast.txt; do [ -f $p ] && { echo CAST; cat $p; echo; break; }; done; for p in /tmp/strategy.txt /sandbox/strategy.txt /sandbox/tmp/strategy.txt; do [ -f $p ] && { echo STRAT; cat $p; echo; break; }; done; for p in /tmp/callout.txt /sandbox/callout.txt /sandbox/tmp/callout.txt; do [ -f $p ] && { echo CALLOUT; cat $p; echo; break; }; done; for p in /tmp/name.txt /sandbox/name.txt /sandbox/tmp/name.txt; do [ -f $p ] && { echo CALLSIGN; head -c 200 $p; echo; break; }; done;", 20000);
   if (!inPlay(runMatchId)) return;
   watchPrev[wk] = Math.max(watchPrev[wk] || 0, readAt); // this read is complete: later codes were written after readAt
   const preGo = match.state !== "running" || match.phase !== "running";
@@ -1370,6 +1385,8 @@ async function refereeWatch(sb, runMatchId = match.id) {
       addTicker("callout", NAMES[sb] + " callout: \"" + text + "\"", { sandbox: sb });
     }
   }
+  const cs = r.stdout.match(/^CALLSIGN\n\s*(.+)$/m);
+  if (cs && !match.agents[sb].callsign) setCallsign(sb, cs[1]);
   const sm = r.stdout.match(/^STRAT\n\s*(.+)$/m);
   if (sm && !match.agents[sb].strategy) {
     match.agents[sb].strategy = maskSecrets(cleanLine(sm[1])).slice(0, 160);
@@ -1378,6 +1395,24 @@ async function refereeWatch(sb, runMatchId = match.id) {
     if (atGate) markGateReady(sb);
     emitMatch();
   }
+}
+
+// A model names itself at the gate (fan service). The name is display-only: cleaned to 1-3 plain words, at most
+// 20 characters, never the rival's name or callsign. In a series it is kept from round 1.
+function cleanCallsign(t) {
+  let c = maskSecrets(cleanLine(String(t || ""))).replace(/\[hidden\]/gi, " ").toUpperCase().replace(/[^A-Z0-9 '-]/g, " ").replace(/\s+/g, " ").trim();
+  c = c.split(" ").slice(0, 3).join(" ");
+  if (c.length > 20) { const sp = c.lastIndexOf(" ", 20); c = sp > 2 ? c.slice(0, sp) : c.slice(0, 20); }
+  c = c.replace(/(?: (?:OF|THE|A|AN|AND|IN|ON|TO|FOR|WITH|-))+$/, "");
+  return (c.match(/[A-Z]/g) || []).length >= 2 ? c : null;
+}
+function setCallsign(sb, raw, why) {
+  const opp = opponent(sb), c = cleanCallsign(raw);
+  if (!c || c.includes(NAMES[opp]) || c === match.agents[opp].callsign) return false;
+  match.agents[sb].callsign = c;
+  addTicker("callsign", NAMES[sb] + (chosenModels[sb] && match.mode === "agent" ? " (" + chosenModels[sb] + ")" : "") + " takes the callsign " + c + (why ? " " + why : "") + ".", { sandbox: sb, clock: match.state === "starting" ? "GATE" : undefined });
+  emitMatch();
+  return true;
 }
 
 function spawnTracked(cmd, args, opts) {
@@ -1569,7 +1604,7 @@ async function debrief(s, sb, roundNo, rec) {
 }
 async function runSeries(models = {}) {
   if (!process.env.OPENROUTER_API_KEY) return { error: "OPENROUTER_API_KEY is not set. A series needs Live AI agents.", needKey: true };
-  const s = { id: "series-" + Date.now(), state: "running", round: 1, models: null, rounds: [], notes: { "arena-alpha": [], "arena-beta": [] }, winner: null };
+  const s = { id: "series-" + Date.now(), state: "running", round: 1, models: null, rounds: [], notes: { "arena-alpha": [], "arena-beta": [] }, callsigns: {}, winner: null };
   series = s;
   const first = await runAgentMatch(models, { series: s, round: 1 });
   if (first.error) { s.state = "aborted"; return first; }
@@ -1588,6 +1623,7 @@ async function runSeries(models = {}) {
       if (!(m.gateTiming && m.gateTiming.goAt)) { s.state = "aborted"; addTicker("series", "SERIES stopped: round " + round + " ended at the starting gate (both agents stopped before GO)."); emitMatch(); return; }
       const winLine = [...ticker].reverse().find((t) => t.kind === "winner");
       s.rounds.push({ round, matchId: m.id, winner: m.winner, text: winLine ? winLine.text : "Round over.", ticker: tickerText(), sessions: Object.fromEntries(AGENTS.map((sb) => [sb, m.agents[sb].sessionId])) });
+      for (const sb of AGENTS) if (m.agents[sb].callsign && !s.callsigns[sb]) s.callsigns[sb] = m.agents[sb].callsign;
       if (round < SERIES_ROUNDS) {
         s.state = "debrief";
         addTicker("series", "SERIES: round " + round + " done (" + seriesScoreText(s) + "). Both models are writing private lessons for round " + (round + 1) + ".");
