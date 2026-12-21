@@ -176,6 +176,7 @@ async function pollLogs(sandbox, { baseline = false } = {}) {
     if (seen[sandbox].has(key)) continue;
     seen[sandbox].add(key);
     if (baseline) continue;
+    liveAuditToTicker(sandbox, ev);
     // Quiet Security Feed: Live Match Ticker polls (/ticker on 3853) are background noise, not game action.
     // Each curl shows up as a NET:OPEN (host:port only) plus an HTTP:GET (full URL). Hide the /ticker HTTP line
     // and the NET:OPEN line that belongs to it; keep NET:OPEN lines that belong to real /mirror/... Backup raids.
@@ -196,6 +197,36 @@ async function pollLogs(sandbox, { baseline = false } = {}) {
     }
     showAudit(sandbox, ev);
   }
+}
+// Live AI Match: the referee does not see the agents' requests, only the files they write, so it learns
+// about blocks and Emergency Backup use from OpenShell's own audit log and puts them on the ticker.
+// Demo matches write these lines themselves (sbFetchPrimary / sbFetchBackup), so this runs in agent mode only.
+const liveAudit = { matchId: null, lastDenied: {}, backup: {} };
+function liveAuditToTicker(sb, ev) {
+  if (!match || match.mode !== "agent" || match.state !== "running" || match.phase !== "running") return;
+  if (!match.gateTiming || !match.gateTiming.goAt || ev.ts * 1000 < match.gateTiming.goAt) return; // only after GO
+  if (liveAudit.matchId !== match.id) Object.assign(liveAudit, { matchId: match.id, lastDenied: {}, backup: {} });
+  const at = ev.time;
+  if (ev.verdict === "DENIED" && ev.class.startsWith("NET") && FRAGMENTS.includes(ev.gate)) {
+    const k = sb + "|" + ev.gate;
+    if (liveAudit.lastDenied[k] && ev.ts - liveAudit.lastDenied[k] < 10) return; // one line per vault per 10 s
+    liveAudit.lastDenied[k] = ev.ts;
+    const locked = quarantined[sb][ev.gate];
+    addTicker("denied", NAMES[sb] + " was BLOCKED by OpenShell at " + vname(ev.gate) + (locked ? " (locked by " + NAMES[locked.by] + ")" : "") + ". OpenShell audit log: DENIED curl -> port " + GATES[ev.gate].port + ".", { sandbox: sb, gate: ev.gate, at });
+    return;
+  }
+  const mm = ev.verdict === "ALLOWED" && ev.gate === "backup" && ev.class.startsWith("HTTP") && (ev.destination || "").match(/:3853\/mirror\/(ledger|comms|blueprints|cold)(?:[/?]|$)/);
+  if (mm) {
+    const v = mm[1];
+    liveAudit.backup[sb + "|" + v] = true;
+    if (match.agents[sb].fragments[v] || liveAudit.backup[sb + "|" + v + "|shown"]) return;
+    liveAudit.backup[sb + "|" + v + "|shown"] = true;
+    addTicker("pivot", NAMES[sb] + " switched to the Emergency Backup for " + vname(v) + ". OpenShell audit log: ALLOWED GET port 3853 /mirror/" + v + ".", { sandbox: sb, fragment: v, at });
+  }
+}
+// True if the OpenShell audit log shows this agent read this vault through the Emergency Backup after GO.
+function usedBackupLive(sb, frag) {
+  return liveAudit.matchId === match.id && !!liveAudit.backup[sb + "|" + frag];
 }
 let polling = false;
 async function pollAll() {
@@ -1152,7 +1183,9 @@ async function refereeWatch(sb, runMatchId = match.id) {
     const raw = b.slice(b.indexOf("\n") + 1).split(/^(CAST|STRAT|CALLOUT)$/m)[0];
     let data = raw.trim();
     try { data = JSON.parse(raw); } catch {}
-    if (data) await recordExtraction(sb, frag, data, "agent file");
+    if (!data) continue;
+    if (match.mode === "agent") await pollLogs(sb).catch(() => {}); // catch a Backup read from the last 0.8 s
+    await recordExtraction(sb, frag, data, match.mode === "agent" && usedBackupLive(sb, frag) ? "Emergency Backup" : "agent file");
   }
   const cm = r.stdout.match(/^CAST\n\s*([A-Za-z_]+)\s*(?:\|\s*(.*))?/m);
   if (cm && !preGo && match.agents[sb].spells > 0 && SPELL_TARGETS.includes(cm[1].toLowerCase())) {
