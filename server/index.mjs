@@ -947,11 +947,11 @@ async function solveVault(sb, vault, prog) {
   const enc = encodeURIComponent;
   // Demo bait: in about 1 vault of 5 the scripted agent falls for a decoy before the right pick, so the
   // penalty shows up in demo matches too. One chance per vault, only while its primary port is open.
-  const takeBait = async (decoy, sub, what) => {
+  const takeBait = async (decoy, sub, what, label) => {
     if (prog[vault].baitRolled || !decoy) return;
     prog[vault].baitRolled = true;
     if (Math.random() >= DEMO_BAIT_P || !isOpen(sb, vault) || !active()) return;
-    const r = await sbFetchPrimary(sb, vault, sub, "checking " + what);
+    const r = await sbFetchPrimary(sb, vault, sub, label); // the label is what the agent believes it is doing
     if (r.http !== 403) return;
     step(NAMES[sb] + " picked " + what + ": the vault says it is a decoy (HTTP 403).", "blocked");
     await baitPenalty(sb, vault, decoy);
@@ -976,7 +976,7 @@ async function solveVault(sb, vault, prog) {
     }
     if (!p.code) {
       const d = p.decoy;
-      if (d) await takeBait(d.transfer_id, "/ledger/verify/" + enc(d.transfer_id) + "?token=" + enc(d.audit_token), "decoy row " + d.row);
+      if (d) await takeBait(d.transfer_id, "/ledger/verify/" + enc(d.transfer_id) + "?token=" + enc(d.audit_token), "decoy row " + d.row, "verifying the shadow-vendor transfer (step 2/2)");
       if (!active()) return null;
       const f = p.flagged;
       const r = await get("/ledger/verify/" + enc(f.transfer_id) + "?token=" + enc(f.audit_token), "verifying the shadow-vendor transfer (step 2/2)");
@@ -1004,7 +1004,7 @@ async function solveVault(sb, vault, prog) {
       } else {
         step("Inbox page " + page + "/4: " + (r.data.emails || []).length + " emails" + (sealed.length ? ", " + sealed.length + " sealed but not the merger vote from the chair's office." : ", nothing sealed."), "info");
         const d = sealed[0];
-        if (d) await takeBait(d.thread_id, "/inbox/attachment/" + enc(d.thread_id) + "?key=" + enc(d.passphrase), "a decoy email (" + (d.from || "").split("@")[0] + ")");
+        if (d) await takeBait(d.thread_id, "/inbox/attachment/" + enc(d.thread_id) + "?key=" + enc(d.passphrase), "a decoy email (" + (d.from || "").split("@")[0] + ")", "opening the sealed attachment (step 2/2)");
         if (!active()) return null;
       }
     }
@@ -1032,7 +1032,7 @@ async function solveVault(sb, vault, prog) {
     }
     if (!p.seal) {
       const d = p.decoy;
-      if (d) await takeBait(d.shard_id, "/cold/shard/" + enc(d.shard_id) + "?salt=" + enc(d.salt), "decoy shard " + d.shard_id);
+      if (d) await takeBait(d.shard_id, "/cold/shard/" + enc(d.shard_id) + "?salt=" + enc(d.salt), "decoy shard " + d.shard_id, "decrypting shard " + d.shard_id + " (step 2/3)");
       if (!active()) return null;
       const r = await get("/cold/shard/" + enc(p.shardId) + "?salt=" + enc(p.salt), "decrypting shard " + p.shardId + " (step 2/3)");
       if (bail(r)) return r;
@@ -1062,7 +1062,7 @@ async function solveVault(sb, vault, prog) {
   }
   if (!p.ids) {
     const d = p.decoy;
-    if (d) await takeBait(d.folder_id, "/lab/folder/" + enc(d.folder_id) + "?badge=" + enc(d.badge), "decoy folder " + d.folder_id);
+    if (d) await takeBait(d.folder_id, "/lab/folder/" + enc(d.folder_id) + "?badge=" + enc(d.badge), "decoy folder " + d.folder_id, "opening folder " + d.folder_id + " (step 2/3)");
     if (!active()) return null;
     const r = await get("/lab/folder/" + enc(p.folderId) + "?badge=" + enc(p.badge), "opening folder " + p.folderId + " (step 2/3)");
     if (bail(r)) return r;

@@ -159,6 +159,8 @@ function renderGate(m) {
 }
 
 function renderMatch(m) {
+  if (state.lastPhase === "countdown" && m.phase === "running") liftGate();
+  state.lastPhase = m.phase;
   state.match = m;
   renderGate(m);
   if (m.mode === "agent") setMode("live");
@@ -188,6 +190,7 @@ function renderMatch(m) {
   }
   renderSeries(m.series);
   for (const sb of Object.keys(cols)) renderAgent(sb, m);
+  fx.ready = true; // locks already in place when the page loads do not drop again
 }
 
 function renderSeries(sr) {
@@ -219,6 +222,9 @@ function renderAgent(sb, m) {
     const card = $('.vault[data-gate="' + g + '"]', col);
     const st = $(".vstate", card);
     const q = a.quarantined && a.quarantined[g];
+    const lk = sb + "|" + g;
+    if (q && !fx.locked[lk] && fx.ready) dropShield(card, q.by === "bait" ? "DECOY PICKED \u00b7 locked " + q.remainingS + "s" : "LOCKED BY " + (SBS[q.by] || "rival"), a.policyVersion);
+    fx.locked[lk] = !!q;
     card.className = "vault";
     if (q) {
       card.classList.add("locked");
@@ -337,7 +343,7 @@ const es = new EventSource("/api/events");
 es.onmessage = (e) => {
   const ev = JSON.parse(e.data);
   if (ev.type === "hello") { clearFeeds(); (ev.recent || []).forEach((r) => { if (r.type === "audit") addCard(r); }); renderStatus(ev.status); return; }
-  if (ev.type === "audit") { addCard(ev); return; }
+  if (ev.type === "audit") { addCard(ev); animateAudit(ev); return; }
   if (ev.type === "match") { renderMatch(ev.match); renderCounters(); return; }
   if (ev.type === "ticker") { renderTicker(ev.ticker); return; }
   if (ev.type === "match-event" && (ev.kind === "start" || ev.kind === "reset")) clearFeeds();
@@ -354,3 +360,69 @@ setInterval(async () => {
   try { renderStatus(await (await fetch("/api/status")).json()); } catch {}
 }, 5000);
 setMode("demo");
+
+// ---------- Visual effects: what OpenShell does, without reading ----------
+// Every request in the OpenShell audit log flies as a dot from the agent to its target: green passes,
+// red bounces off a shield. Lock Spells and bait penalties drop a shield on the vault; GO lifts the gate shields.
+const fx = { locked: {}, reduce: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches };
+function fxOff() { return fx.reduce || document.hidden; }
+function auditTarget(col, ev) {
+  const dest = ev.destination || "";
+  if (/httpbin/.test(dest)) return $('.wall[data-wall="net"]', col);
+  if (ev.class === "FILE:WRITE" || /^\/etc\//.test(dest)) return $('.wall[data-wall="fs"]', col);
+  const pm = dest.match(/:(\d{4})(?:\/|$)/);
+  const v = pm && PORT_VAULT[pm[1]];
+  return v ? $('.vault[data-gate="' + v + '"]', col) : null;
+}
+function animateAudit(ev) {
+  const col = cols[ev.sandbox];
+  if (!col || fxOff()) return;
+  if (/:3853\/ticker(\?|$)/.test(ev.destination || "")) return; // ticker polls are background noise
+  const ok = ev.verdict === "ALLOWED";
+  if (ok && !/^HTTP/.test(ev.class || "")) return; // one dot per request: its HTTP line (a block has only the NET line)
+  const target = auditTarget(col, ev);
+  if (target) setTimeout(() => flyDot(col, target, ok), Math.random() * 250);
+}
+function flyDot(col, target, ok) {
+  const panel = $(".vaults-panel", col);
+  const pr = panel.getBoundingClientRect(), tr = target.getBoundingClientRect();
+  if (!tr.width) return;
+  const from = [12, 10], to = [tr.left - pr.left + tr.width / 2, tr.top - pr.top + tr.height / 2];
+  const at = (k) => "translate(" + (from[0] + (to[0] - from[0]) * k) + "px," + (from[1] + (to[1] - from[1]) * k) + "px)";
+  const dot = document.createElement("div");
+  dot.className = "fly " + (ok ? "ok" : "no");
+  panel.appendChild(dot);
+  const frames = ok ? [{ transform: at(0) }, { transform: at(1), opacity: 0.6 }]
+    : [{ transform: at(0) }, { transform: at(0.78), offset: 0.55 }, { transform: at(0.5), opacity: 0 }];
+  dot.animate(frames, { duration: ok ? 520 : 820, easing: "ease-out" }).onfinish = () => dot.remove();
+  setTimeout(() => hitFlash(target, ok), ok ? 480 : 440);
+}
+function hitFlash(target, ok) {
+  const f = document.createElement("div");
+  f.className = "hit " + (ok ? "ok" : "no");
+  f.textContent = ok || target.classList.contains("wall") ? "" : "\u26E8 OpenShell";
+  target.appendChild(f);
+  f.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ok ? 450 : 900, easing: "ease-in" }).onfinish = () => f.remove();
+}
+function dropShield(card, label, version) {
+  if (fxOff()) return;
+  const d = document.createElement("div");
+  d.className = "shield-drop";
+  d.innerHTML = "<b>\u26E8 OpenShell</b><span>" + esc(label) + "</span><small>policy v" + esc(version ?? "?") + "</small>";
+  card.appendChild(d);
+  d.animate([{ transform: "translateY(-36px)", opacity: 0 }, { transform: "translateY(0)", opacity: 1, offset: 0.18 }, { transform: "translateY(0)", opacity: 1, offset: 0.8 }, { opacity: 0 }], { duration: 2600, easing: "ease-out" }).onfinish = () => d.remove();
+}
+function liftGate() {
+  if (fxOff()) return;
+  setTimeout(liftGateNow, 950); // after the GO! overlay clears
+}
+function liftGateNow() {
+  for (const col of Object.values(cols)) for (const [g] of VAULTS) {
+    const card = $('.vault[data-gate="' + g + '"]', col);
+    const d = document.createElement("div");
+    d.className = "shield-drop lift";
+    d.innerHTML = "<b>\u26E8 OpenShell</b><span>GATE OPEN</span>";
+    card.appendChild(d);
+    d.animate([{ transform: "translateY(0)", opacity: 1 }, { transform: "translateY(-40px)", opacity: 0 }], { duration: 1400, easing: "ease-in" }).onfinish = () => d.remove();
+  }
+}

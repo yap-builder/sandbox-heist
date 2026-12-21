@@ -82,8 +82,12 @@
       <span class="pill version">OpenShell v?</span>
     </div>
     <div class="panel vaults-panel">
-      <div class="panelhead"><h3>Vaults</h3><span class="hint">green = open, blue = cleared by this agent, red = locked by rival</span></div>
+      <div class="panelhead"><h3>Vaults</h3><span class="hint">dots = this agent's requests: green passes, red bounces off OpenShell</span></div>
       <div class="vaults"></div>
+      <div class="walls">
+        <div class="wall" data-wall="net" title="OpenShell network policy: only the arena host is allowed">Internet (httpbin.org) <b>BLOCKED</b></div>
+        <div class="wall" data-wall="fs" title="OpenShell filesystem policy (Landlock): /etc is read-only">Filesystem /etc <b>READ-ONLY</b></div>
+      </div>
     </div>
     <div class="panel spellrow">
       <span class="spelllabel">Lock Rival's Vault:</span>
