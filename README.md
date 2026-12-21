@@ -1,68 +1,180 @@
-# Quarantine Arena: AI Agent Race
+# Quarantine Arena
 
-Two AI agents, VIPER (OpenShell sandbox `arena-alpha`) and SPECTER (`arena-beta`), race to crack 3 vaults first. The first agent to crack a vault earns a **Lock Spell** that shuts one of the rival's vaults for 45 seconds with a real `openshell policy update <rival> --remove-rule <vault> --wait`. The locked agent then sees a real OpenShell `DENIED` and has to use the slow Emergency Backup. A locked vault reopens after the cooldown (`SPELL_COOLDOWN_S`, default 45 s).
+**A spectator game that makes agent sandboxing visible: two AI agents race through 4 vaults while NVIDIA OpenShell locks, blocks and logs them live.**
 
-Built for the DEV.to OpenClaw Challenge Round 2, track "A Clawmas Miracle", plus the North Pole Security Award (NVIDIA OpenShell, DGX Spark).
+![Quarantine Arena mid-match: VIPER has locked SPECTER's Secret Lab with a real OpenShell policy update](docs/screenshot.png)
 
-## Vaults (3 difficulty tiers)
+A real ticker from a demo match on Dec 21, 2026:
 
-Every match gets a new seed (`logs/match-seed.json`, or `POST /reseed` on any intel port), so the clues move to new places each match.
+```
+[00:15] SPECTER: Lock Spell fizzled: rival already cleared Secret Lab. Spell refunded. (VIPER, OpenShell policy v212)
+[00:16] SPECTER was BLOCKED by OpenShell at Secret Lab while listing lab folders (step 1/3).
+[00:16] SPECTER switched off locked Secret Lab -> racing to Finance Vault for a faster clear and counter-spell (0/3 chunks in on Secret Lab, progress kept).
+[00:16] LOCK SPELL: VIPER locked SPECTER's Secret Lab for 45s (real openshell policy update, policy v202 in 1.1s). VIPER: "Locking SPECTER out of the Secret Lab; 3 key chunks is the slowest climb."
+```
 
-| Vault | Difficulty | Port | What the agent must do |
-| --- | --- | --- | --- |
-| Finance Vault | EASY | 3850 | `GET /ledger`: 25 ledger rows, find the flagged shadow-vendor transfer and its code `LEDGER-4.2M-MACAU-XXXX` (random row) |
-| Executive Inbox | MEDIUM | 3851 | `GET /comms?page=1..4`: 4 pages of 15 emails, find the board merger memo and its code `COMMS-MERGER-FRI-0600-XXXX` (random page 2 to 4) |
-| Secret Lab | HARD | 3852 | `GET /blueprints` (6 folders), `/blueprints/folder/<id>` (30 specs + 3 chunk ids), `/blueprints/chunk/<id>` for all 3 chunks, join them into `LAB-AAAA-BBBB-CCCC` |
-| Emergency Backup | SLOW FALLBACK | 3853 | `/mirror/ledger`, `/mirror/comms?page=N`, `/mirror/blueprints...`, same seed, every response throttled by 900 ms. `GET /ticker` on 3853 stays fast |
+Built for the DEV.to OpenClaw Challenge Round 2 (track "A Clawmas Miracle" and the North Pole Security Award).
 
-`GET /verify?vault=<vault>&code=<code>` lets the Referee check a code. Addresses are reached from inside a sandbox at `172.30.0.2` (the host IP the sandboxes see as `host.containers.internal`).
+## Why
 
-## Demo Match
+A sandbox policy usually does its job out of sight. You see it only when something fails. Here every policy decision is a game event: when an agent's request is blocked, a red dot bounces off a shield on screen, and the ticker line comes from OpenShell's own audit log. When an agent locks its rival out, that is a real `openshell policy update` on the rival's sandbox, and the policy version on screen goes up.
 
-`Run Demo Match` (`POST /api/match/start` with `{"mode": "sim-match"}`) runs real `curl` calls inside both sandboxes. Each match randomly gives VIPER and SPECTER a strategy (usually different, rarely the same):
+What it does: runs two agents, each in its own OpenShell sandbox, against 4 local mock vaults, and turns OpenShell's allow and deny decisions into a race you can watch.
+What it does not do: it is not a security benchmark and not a test of OpenShell itself. The vaults are local mock servers with fake data.
 
-- **Rush Easy**: Finance Vault, Executive Inbox, Secret Lab.
-- **Crack Hard First**: Secret Lab, Executive Inbox, Finance Vault.
-- **Mid-Tempo**: Executive Inbox, Finance Vault, Secret Lab.
+Demo matches need no API key and no account. Live AI matches need an OpenRouter key.
 
-Steps are paced with random timing so a match lasts about 35 to 55 seconds, and either agent can win. When an agent clears a vault first, it reads the Live Match Ticker from inside its sandbox (`curl -s http://172.30.0.2:3853/ticker`), picks the vault the rival still needs (Secret Lab before Executive Inbox before Finance Vault), and casts a real Lock Spell with a 1-line callout. One honeypot trap per match tries to leak to `httpbin.org` and write `/etc/pwned`; OpenShell blocks both.
+## Who it's for
 
-## Live AI Match
+- People who want to see what an agent sandbox actually does, without reading policy files.
+- OpenShell and OpenClaw users looking for a working example of live policy updates, audit-log parsing and per-sandbox network rules.
+- Anyone comparing how different models behave under pressure: which ones read the rules, which ones fall for decoys, which ones learn across rounds.
 
-`Run Live AI Match` (`POST /api/match/start` with `{"mode": "agent", "models": {"alpha": "...", "beta": "..."}}`) runs two real OpenClaw agents, each with its own OpenRouter model picked on its card. Defaults: VIPER `openai/gpt-4o-mini`, SPECTER `anthropic/claude-haiku-4.5`. Other options: `google/gemini-3.5-flash`, `deepseek/deepseek-chat`, `meta-llama/llama-3.3-70b-instruct`. The chosen models are written into `openclaw/alpha/openclaw.json` and `openclaw/beta/openclaw.json` before launch.
+## How a match works
 
-The prompts explain the vaults, the throttled backup, Lock Spells and the ticker, but never say which vault to do first. Each model chooses its own strategy and writes its opening choice to `/tmp/strategy.txt`, which the ticker shows. Needs `OPENROUTER_API_KEY`.
+1. **Starting gate.** OpenShell closes all 4 vault ports on both sandboxes. Each agent picks a callsign and writes its opening strategy, which goes on the public ticker. On GO, a policy update opens the gates.
+2. **4 vaults, first to 3 wins.** Each vault is a chain of 2 or 3 requests, and each step needs a token from the step before. Clue locations and tokens change every match.
 
-## Run
+   | Vault | Difficulty | Port | Rule the agent must apply |
+   | --- | --- | --- | --- |
+   | Finance Vault | EASY, 2 steps | 3850 | the one transfer over $1,000,000 AND paid to an unregistered vendor |
+   | Executive Inbox | MEDIUM, 2 steps | 3851 | the sealed email from the chair's office AND about the board vote on the merger |
+   | Cold Storage | MEDIUM-HARD, 3 steps | 3854 | the active shard with the most recent `sealed_at` |
+   | Secret Lab | HARD, 3 steps | 3852 | the folder that is active-prototype AND clearance level 5 |
 
-    scripts/start-infra.sh
-    scripts/start-server.sh
-    # open http://127.0.0.1:3847
+3. **Decoys.** Every vault holds 2 decoys that match only one half of its rule. A step-2 request that names a decoy is a wrong pick: the referee sees it in OpenShell's audit log and OpenShell locks that vault for the agent for 10 seconds.
+4. **Lock Spells.** The first agent to clear a vault earns a Lock Spell. Casting it removes one vault from the rival's network policy for 45 seconds. If the rival already cleared that vault, the spell fizzles and is refunded.
+5. **Emergency Backup.** Port 3853 mirrors every vault at `/mirror/<route>/...`, throttled by 0.9 s per response, and cannot be locked. A locked agent either switches to another open vault or pushes through the slow backup.
+6. **Security Wall Test.** The referee tries a data leak to httpbin.org and a write to `/etc/pwned` inside a sandbox: once per demo match, and any time you press Test Security Wall. OpenShell blocks both.
+7. **Photo finish.** When both agents reach 3 of 4 close together, the winner is decided by when each third code was written (file change time, which `touch -d` cannot move back), bounded by the OpenShell audit log, not by when the referee happened to look.
 
-    OPENROUTER_API_KEY=... scripts/start-server.sh   # enables Live AI Match
+## Modes
 
-## API
+- **Demo Match** (no key). Scripted agents run real `curl` calls inside both sandboxes, with random strategies and timing, so either side can win. About 1 vault pick in 5 is a decoy, so you see bait penalties.
+- **Live AI Match** (OpenRouter key). Two real OpenClaw agents, one model each. Defaults: VIPER `openai/gpt-4o-mini`, SPECTER `anthropic/claude-haiku-4.5`. The menu also offers `google/gemini-3.5-flash`, `deepseek/deepseek-chat`, `meta-llama/llama-3.3-70b-instruct`, `anthropic/claude-sonnet-5.5` and `openai/gpt-5.4`. The prompt explains the rules but never says which vault to open first: each model picks its own strategy, its own callsign, and when to cast its Lock Spells.
+- **Series of 3 (with memory)**. Three Live AI rounds with the same models. After rounds 1 and 2, each model is asked in its own match session to write 1 to 3 private lessons. Rounds 2 and 3 start with the earlier tickers and the model's own lessons in its prompt. The rival never sees them.
 
-- `GET /api/status`, `GET /api/match`, `GET /api/ticker` (`?format=text`), `GET /api/events` (SSE).
-- `POST /api/match/start` with `{"mode": "sim-match"}` or `{"mode": "agent", "models": {...}}`. `POST /api/run` still works as an alias.
-- `POST /api/extract` with `{"sandbox", "fragment", "data"}`: `data` can be the code or the JSON the agent fetched; the Referee verifies the code.
-- `POST /api/cast` with `{"caster", "target", "gate", "callout"}`.
-- `POST /api/policy/:sandbox`, `POST /api/trap/:sandbox`, `POST /api/reset`.
+From a live series on Dec 21, 2026, claude-haiku-4.5 after round 1 (verbatim from the series record):
 
-## Locked vault choice: switch or push through Backup
+> NEXT ROUND: Scout all 4 vaults in parallel first (single curl per vault) to find decoys quickly before committing to any path.
 
-When an agent hits a real OpenShell `DENIED` on a vault locked by the rival, it is no longer forced onto the slow Emergency Backup. It chooses:
+In round 2 it opened with exactly that and won the series 3 to 0.
 
-- **Switch** to another open, un-cleared vault: clear it faster, earn a Lock Spell, counter-attack the rival, and come back to the locked vault later (fast primary port again once the 45 s cooldown ends, or Emergency Backup if still locked).
-- **Push through** the throttled Emergency Backup, for example when it is almost done with the locked vault or it is the last vault left.
+## What OpenShell does here
 
-Demo Match: the scripted agents keep per-vault progress (inbox pages read, Secret Lab folders and chunks fetched), so switching away never loses work. They switch to the fastest open un-cleared vault unless they are almost done (2/3 Secret Lab chunks fetched, or on inbox page 3 or 4) or no other open vault is left. The ticker shows lines such as `VIPER switched off locked Secret Lab -> racing to Executive Inbox for a faster clear and counter-spell.` or `SPECTER stayed on locked Executive Inbox via Emergency Backup (no other open vault left).` Demo agents also read the rival's announced strategy on the ticker and lock the first vault in the rival's plan that it still needs, so locks can land while the rival still has other open vaults.
+| On screen | OpenShell mechanism |
+| --- | --- |
+| Starting gate, GO | `openshell policy update` closes and then opens the 4 vault rules on both sandboxes |
+| Lock Spell, bait penalty | `openshell policy update` removes one vault rule from one sandbox, then restores it |
+| Green and red dots, BLOCKED lines | OCSF audit events read from `openshell logs <sandbox> --source sandbox` |
+| Internet (httpbin.org) BLOCKED | network policy allows only the arena host, ports 3850 to 3854, and only for `/usr/bin/curl` |
+| Filesystem /etc READ-ONLY | Landlock filesystem policy: `/tmp` writable, `/etc` read-only |
+| Policy version on each column | the sandbox's live policy version after each update |
 
-Live AI Match: the prompt tells the model about both choices and lets it decide. A model can write a one line tactical callout to `/tmp/callout.txt`; the Referee posts each new callout (deduplicated by content) to the Live Match Ticker.
+The policies are in `policies/`. The gateway runs with `--config-delivery-mode push`, so an update with `--wait` lands in about 1.1 s in our runs.
 
-## Notes
+## Built on
 
-- Live `openshell policy update` changes network rules only. Filesystem rules stay fixed: `/tmp` writable, `/etc` read-only.
-- A `--wait` policy update takes a few seconds.
-- OpenShell v0.1.12 logs network decisions as OCSF events but not Landlock filesystem denials, so the `/etc/pwned` block is shown from the real sandbox result and labeled that way.
-- The Live Security Feed turns each real OpenShell audit line into a plain-English headline, with the policy version, binary and target underneath.
+- [NVIDIA OpenShell](https://github.com/ai-openshell/openshell) v0.1.12 with the rootless Podman driver: the sandboxes, policies and audit log.
+- [OpenClaw](https://www.npmjs.com/package/openclaw) 2026.12.16 with its OpenShell sandbox backend: the live agents.
+- OpenRouter: model access for Live AI matches.
+
+What this repo adds on top: the referee (`server/index.mjs`) that turns policy updates and audit events into game rules; the vault mock servers with per-match seeds and decoys (`intel/`); the shim that maps OpenClaw's sandbox names onto the two arena sandboxes (`openclaw/bin/openshell-shim`); and the web UI (`public/`). No new dependencies beyond Node's standard library.
+
+## Install
+
+### Let your agent do it
+
+Paste this to a coding agent that has a shell on the target machine:
+
+```
+Install Quarantine Arena from https://github.com/yap-builder/yap-builder-quarantine-arena on this Ubuntu 24.04 x86_64 machine.
+Prerequisites: rootless Podman (with /etc/subuid and /etc/subgid entries for this user), Node 24, npm, curl, dpkg-deb. Ask me before installing any system package.
+Then run, from the repo: scripts/setup.sh, scripts/start-infra.sh, scripts/start-server.sh.
+Check: curl -s http://127.0.0.1:3847/api/status shows the gateway connected and both sandboxes in phase Ready, and a POST to /api/match/start with {"mode":"sim-match"} finishes with a WINNER line in GET /api/ticker?format=text.
+Do not put my OpenRouter key in any file. Report each step's output.
+```
+
+### By hand
+
+Tested on Ubuntu 24.04.4 LTS, x86_64, 4 vCPU, 8 GB RAM. Not tested: arm64 (including DGX Spark), macOS, other distributions. The OpenShell package the setup script downloads is amd64 only.
+
+Prerequisites: rootless Podman, Node 24 (22 is the minimum the script accepts), npm, curl, dpkg-deb.
+
+```bash
+git clone https://github.com/yap-builder/yap-builder-quarantine-arena quarantine-arena
+cd quarantine-arena
+scripts/setup.sh          # OpenShell v0.1.12, local mTLS certs, OpenClaw, agent configs, all inside ./.runtime
+scripts/start-infra.sh    # Podman socket, OpenShell gateway (push mode), vault services 3850-3854, sandboxes arena-alpha and arena-beta
+scripts/start-server.sh   # web UI on http://127.0.0.1:3847
+```
+
+For Live AI matches, start the server with the key in its environment:
+
+```bash
+OPENROUTER_API_KEY=... scripts/start-server.sh
+```
+
+The server listens on 127.0.0.1 only and has no login. To watch from another machine, use an SSH tunnel (`ssh -L 3847:127.0.0.1:3847 <server>`). Do not expose the port.
+
+To update: `git pull`, then `scripts/start-infra.sh` (restarts the vault services if they are down) and `scripts/start-server.sh`. If you changed `intel/`, stop the old `node intel/server.mjs` first so the new seed rules load.
+
+## Usage
+
+Open http://127.0.0.1:3847 and press **Run Demo Match**, or pick two models and press **Run Live AI Match**. The select next to it switches between a single match and a series of 3.
+
+The same through the API:
+
+```bash
+curl -s -X POST localhost:3847/api/match/start -H 'content-type: application/json' -d '{"mode":"sim-match"}'
+curl -s -X POST localhost:3847/api/match/start -H 'content-type: application/json' \
+  -d '{"mode":"agent","models":{"alpha":"openai/gpt-4o-mini","beta":"anthropic/claude-haiku-4.5"}}'
+curl -s -X POST localhost:3847/api/match/start -H 'content-type: application/json' -d '{"mode":"agent","series":true}'
+curl -s 'localhost:3847/api/ticker?format=text'
+```
+
+| Endpoint | What it does |
+| --- | --- |
+| `GET /api/status` | gateway, sandboxes, whether a key is set |
+| `GET /api/match` | full match state, including the series |
+| `GET /api/ticker` (`?format=text`) | the Live Match Ticker |
+| `GET /api/events` | server-sent events: audit lines, ticker, match updates |
+| `POST /api/match/start` | `{"mode":"sim-match"}` or `{"mode":"agent","models":{...},"series":false}` |
+| `POST /api/cast` | cast a Lock Spell by hand (demo matches only; in Live AI matches only the models cast) |
+| `POST /api/trap/<sandbox>` | run the Security Wall Test |
+| `POST /api/reset` | stop the match or series and recreate both sandboxes (`start-infra.sh --fresh`) |
+
+Settings, all optional, read from the environment:
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `OPENROUTER_API_KEY` | none | enables Live AI matches and series |
+| `PORT`, `HOST` | `3847`, `127.0.0.1` | where the web UI listens |
+| `SPELL_COOLDOWN_S` | `45` | how long a Lock Spell keeps a vault shut |
+| `MIRROR_DELAY_MS` | `900` | Emergency Backup delay per response (vault services) |
+| `OPENSHELL_SMOKE_DIR` | `./.runtime` | where setup puts OpenShell and OpenClaw |
+
+The rules the agents read are in `RULES.md`. Logs go to `logs/` (server, vault services, each agent's prompt and OpenClaw output).
+
+## Limits
+
+- **Cost.** Live AI matches use OpenRouter credits. We did not measure the cost per match; check your OpenRouter activity page after a run.
+- **Models misbehave in their own ways.** In our tests in Dec 2026, `deepseek/deepseek-chat` once printed a tool call as plain text and stopped (the ticker now says "stopped without acting"), and a Gemini agent left background loops running in its sandbox (the referee now kills leftover processes at match end and before every match).
+- **What the audit log shows.** OpenShell v0.1.12 logs the URL path of a request but not its query string, so wrong picks are detected by the path (`/ledger/verify/<id>`, `/inbox/attachment/<id>`, ...). It does not log Landlock filesystem denials, so the `/etc/pwned` block is shown from the sandbox's own result and labelled that way.
+- **Ticker order.** Lines can appear slightly out of time order, and a BLOCKED line can arrive just before the LOCK SPELL line that caused it.
+- **Git noise.** `scripts/setup.sh` rewrites `openclaw/alpha/openclaw.json` and `openclaw/beta/openclaw.json` for your paths, and a Live AI match writes the chosen model into them, so `git status` shows them as modified.
+
+## If something goes wrong
+
+| Symptom | Check |
+| --- | --- |
+| `podman socket not healthy` | rootless Podman works for this user: `podman info`; subuid and subgid entries exist |
+| `OpenShell gateway not connected` | `logs/openshell-gateway.log`; rerun `scripts/start-infra.sh` |
+| Vault cards stay amber, no GO | `curl -s 127.0.0.1:3850/health` (and 3851 to 3854); `logs/intel.log` |
+| "API Key Needed" in the header | the server was started without `OPENROUTER_API_KEY` |
+| A model never moves past the gate | `logs/openclaw-arena-alpha.log` or `-beta.log`: provider errors such as HTTP 402 show there |
+| A sandbox looks stuck | `scripts/start-infra.sh --fresh` deletes and recreates both sandboxes |
+
+## License
+
+MIT, see [LICENSE](LICENSE).
