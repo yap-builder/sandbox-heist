@@ -1884,4 +1884,7 @@ const server = http.createServer(async (req, res) => {
 });
 
 for (const s of AGENTS) { await pollLogs(s, { baseline: true }); await readPolicy(s).catch(() => {}); }
+// A stray error in a timer or a detached task must not end a match mid-recording: log it and keep serving.
+process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e && e.message));
+process.on("uncaughtException", (e) => console.error("uncaught exception:", e && e.message));
 server.listen(PORT, HOST, () => console.log("Sandbox Heist on http://" + HOST + ":" + PORT + " (intel host " + HOST_IP + ")"));
