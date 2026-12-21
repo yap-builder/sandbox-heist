@@ -201,23 +201,29 @@ async function pollLogs(sandbox, { baseline = false } = {}) {
 // Live AI Match: the referee does not see the agents' requests, only the files they write, so it learns
 // about blocks and Emergency Backup use from OpenShell's own audit log and puts them on the ticker.
 // Demo matches write these lines themselves (sbFetchPrimary / sbFetchBackup), so this runs in agent mode only.
-const liveAudit = { matchId: null, lastDenied: {}, mirror: {}, primary: {}, shown: {} };
+const liveAudit = { matchId: null, lastDenied: {}, denials: {}, mirror: {}, primary: {}, shown: {} };
+const DENY_REPEAT_S = 1.5; // retries inside one command come faster; separate model decisions came 1.95 s apart or more in live runs
 // Only requests to this arena's own vault host count (a DENIED to some other host on port 3850 is not a vault block).
 const ownHost = (dest) => String(dest || "").replace(/^https?:\/\//, "").startsWith(HOST_IP + ":");
 function liveAuditToTicker(sb, ev) {
   if (!match || match.mode !== "agent" || match.state !== "running" || match.phase !== "running") return;
   if (!match.gateTiming || !match.gateTiming.goAt || ev.ts * 1000 < match.gateTiming.goAt) return; // only after GO
   if (!ownHost(ev.destination)) return;
-  if (liveAudit.matchId !== match.id) Object.assign(liveAudit, { matchId: match.id, lastDenied: {}, mirror: {}, primary: {}, shown: {} });
+  if (liveAudit.matchId !== match.id) Object.assign(liveAudit, { matchId: match.id, lastDenied: {}, denials: {}, mirror: {}, primary: {}, shown: {} });
   const at = ev.time;
   if (ev.verdict === "DENIED" && ev.class.startsWith("NET") && FRAGMENTS.includes(ev.gate)) {
     const locked = quarantined[sb][ev.gate];
-    // One line per vault per lock (or per 10 s when no lock is on record), so retries do not flood the ticker.
+    // Denials closer than DENY_REPEAT_S are one command retrying: one line for them. A later denial on the same
+    // lock is a new attempt by the model and is shown as "again".
     const k = sb + "|" + ev.gate + "|" + (locked ? locked.by + "@" + locked.until : "-");
-    if (liveAudit.lastDenied[k] && ev.ts - liveAudit.lastDenied[k] < 10) return;
+    const prev = liveAudit.lastDenied[k];
     liveAudit.lastDenied[k] = ev.ts;
+    if (prev && ev.ts - prev < DENY_REPEAT_S) return;
+    const nth = (liveAudit.denials[k] = (liveAudit.denials[k] || 0) + 1);
+    const again = nth > 1 ? " again" : "";
+    const times = nth > 1 && locked ? ", " + ordinal(nth) + " time on this lock" : "";
     const prog = path.basename(ev.binary || "unknown program");
-    addTicker("denied", NAMES[sb] + " was BLOCKED by OpenShell at " + vname(ev.gate) + (locked ? " (locked by " + NAMES[locked.by] + ")" : "") + ". OpenShell audit log: DENIED " + prog + " -> port " + GATES[ev.gate].port + ".", { sandbox: sb, gate: ev.gate, at });
+    addTicker("denied", NAMES[sb] + " was BLOCKED" + again + " by OpenShell at " + vname(ev.gate) + (locked ? " (locked by " + NAMES[locked.by] + times + ")" : "") + ". OpenShell audit log: DENIED " + prog + " -> port " + GATES[ev.gate].port + ".", { sandbox: sb, gate: ev.gate, at });
     return;
   }
   if (ev.verdict !== "ALLOWED" || !ev.class.startsWith("HTTP")) return;
@@ -232,6 +238,7 @@ function liveAuditToTicker(sb, ev) {
   addTicker("pivot", NAMES[sb] + " is reading " + vname(v) + " through the Emergency Backup. OpenShell audit log: ALLOWED GET port 3853 /mirror/" + v + ".", { sandbox: sb, fragment: v, at });
 }
 // True if, per the OpenShell audit log, this agent's latest read of this vault after GO went through the Backup.
+const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 >= 11 && n % 100 <= 13) ? 0 : n % 10] || "th");
 function usedBackupLive(sb, frag) {
   if (liveAudit.matchId !== match.id) return false;
   const k = sb + "|" + frag, m = liveAudit.mirror[k];
