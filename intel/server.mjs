@@ -1,5 +1,5 @@
 // Corporate Intel services for Quarantine Arena: 4 sequential vaults, first to crack 3 of 4 wins.
-//   3850 Finance Vault (EASY)          /ledger, /ledger/verify?id=&token=
+//   3850 Finance Vault (EASY)          /ledger, /ledger/verify/<transfer_id>?token=
 //   3851 Executive Inbox (MEDIUM)      /inbox?page=1..4, /inbox/attachment/<thread_id>?key=
 //   3852 Secret Lab (HARD)             /lab/index, /lab/folder/<folder_id>?badge=, /lab/key/<chunk_id>?pin=
 //   3854 Cold Storage (MEDIUM-HARD)    /cold/manifest, /cold/shard/<shard_id>?salt=, /cold/unlock/<seal_code>
@@ -16,7 +16,7 @@ const LOGS = process.env.ARENA_LOGS_DIR || path.resolve(path.dirname(fileURLToPa
 const TICKER_FILE = LOGS + "/match-ticker.txt";
 const MIRROR_DELAY_MS = Number(process.env.MIRROR_DELAY_MS || 900);
 
-import { buildMatch, currentSeed } from "./matchdata.mjs";
+import { buildMatch, currentSeed, vaultPath } from "./matchdata.mjs";
 
 let cached = null;
 function match() {
@@ -31,22 +31,12 @@ const VAULT_ROUTES = {
   blueprints: (m) => m.labRoute,
   cold: (m) => m.coldRoute,
 };
-const PORT_ROUTE = { 3850: "ledger", 3851: "comms", 3852: "blueprints", 3854: "cold" };
 
 // Primary port: only that vault's routes. Mirror: /mirror/<route>/<vault path>.
 function dispatch(port, pathname, q) {
-  const m = match();
-  if (port !== 3853) {
-    const route = PORT_ROUTE[port];
-    return VAULT_ROUTES[route](m)(pathname, q);
-  }
-  const mm = pathname.match(/^\/mirror\/(ledger|comms|blueprints|cold)(\/.*)?$/);
-  if (!mm) return { status: 404, body: { error: "backup mirror paths look like /mirror/<route>/..., route is ledger, comms, blueprints or cold" } };
-  const route = mm[1];
-  let rest = mm[2] || "/";
-  // Cold Storage paths already start with /cold, so /mirror/cold/manifest and /mirror/cold/cold/manifest both work.
-  if (route === "cold" && !rest.startsWith("/cold/") && rest !== "/cold") rest = "/cold" + (rest === "/" ? "" : rest);
-  return VAULT_ROUTES[route](m)(rest, q);
+  const vp = vaultPath(port, pathname);
+  if (!vp) return { status: 404, body: { error: "backup mirror paths look like /mirror/<route>/..., route is ledger, comms, blueprints or cold" } };
+  return VAULT_ROUTES[vp[0]](match())(vp[1], q);
 }
 
 const SERVICES = [[3850, "ledger"], [3851, "comms"], [3852, "blueprints"], [3853, "backup"], [3854, "cold"]];

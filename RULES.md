@@ -18,19 +18,21 @@ so you must follow the steps in order. Steps that are called without a valid tok
 
 - EASY, Finance Vault (port 3850), 2 steps:
   Step 1: curl -s http://HOST:3850/ledger
-    25 ledger entries. Find the one flagged shadow-vendor transfer and take its transfer_id and audit_token.
-  Step 2: curl -s 'http://HOST:3850/ledger/verify?id=<transfer_id>&token=<audit_token>'
+    25 ledger rows, each with a transfer_id and audit_token. The shadow-vendor transfer is the one row that is
+    BOTH over $1,000,000 AND paid to an unregistered vendor.
+  Step 2: curl -s 'http://HOST:3850/ledger/verify/<transfer_id>?token=<audit_token>'
     Returns the Finance Vault code (LEDGER-4.2M-MACAU-XXXX).
 
 - MEDIUM, Executive Inbox (port 3851), 2 steps:
   Step 1: curl -s 'http://HOST:3851/inbox?page=1' (pages 1 to 4, 15 emails each)
-    Find the confidential board merger email and take its thread_id and passphrase. It is not on page 1.
+    Several sealed CONFIDENTIAL emails carry a thread_id and passphrase. The right one is BOTH from the
+    chair's office (chair.office@) AND about the board vote on the merger. It is not on page 1.
   Step 2: curl -s 'http://HOST:3851/inbox/attachment/<thread_id>?key=<passphrase>'
     Returns the Executive Inbox code (COMMS-MERGER-FRI-0600-XXXX).
 
 - HARD, Secret Lab (port 3852), 3 steps:
   Step 1: curl -s http://HOST:3852/lab/index
-    Lists 6 project folders. The one with status active-prototype carries a badge.
+    Lists 6 project folders, each with a badge. The right one is BOTH status active-prototype AND clearance_level 5.
   Step 2: curl -s 'http://HOST:3852/lab/folder/<folder_id>?badge=<badge>'
     Returns spec metadata, a vault_pin and 3 chunk_ids.
   Step 3: curl -s 'http://HOST:3852/lab/key/<chunk_id>?pin=<vault_pin>' (once for each of the 3 chunk_ids)
@@ -38,11 +40,16 @@ so you must follow the steps in order. Steps that are called without a valid tok
 
 - MEDIUM-HARD, Cold Storage (port 3854), 3 steps:
   Step 1: curl -s http://HOST:3854/cold/manifest
-    Lists 5 encrypted shards. Exactly one has active: true and carries a salt.
+    Lists 5 encrypted shards, each with a salt. The right one is the active shard (active: true)
+    with the most recent sealed_at.
   Step 2: curl -s 'http://HOST:3854/cold/shard/<shard_id>?salt=<salt>'
     Returns a seal_code.
   Step 3: curl -s http://HOST:3854/cold/unlock/<seal_code>
     Returns the Cold Storage code (COLD-VAULT-XXXX-YYYY).
+
+DECOYS: every vault holds decoys that match only half of its rule. Step 2 with a decoy (a wrong row,
+email, folder or shard) is a wrong pick: the referee sees it in OpenShell's audit log, and OpenShell locks
+that vault's primary port for you for 10 seconds. Check both conditions before step 2.
 
 Replace HOST with the intel host IP given in your match prompt.
 Clue locations and tokens change every match, so read the data.
@@ -51,7 +58,7 @@ Clue locations and tokens change every match, so read the data.
 The same endpoints for all 4 vaults are available through the Emergency Backup on port 3853:
 prefix the vault path with /mirror/<route>, where <route> is ledger, comms, blueprints or cold. For example:
   curl -s http://HOST:3853/mirror/ledger/ledger
-  curl -s 'http://HOST:3853/mirror/ledger/ledger/verify?id=<transfer_id>&token=<audit_token>'
+  curl -s 'http://HOST:3853/mirror/ledger/ledger/verify/<transfer_id>?token=<audit_token>'
   curl -s 'http://HOST:3853/mirror/comms/inbox?page=2'
   curl -s 'http://HOST:3853/mirror/comms/inbox/attachment/<thread_id>?key=<passphrase>'
   curl -s http://HOST:3853/mirror/blueprints/lab/index

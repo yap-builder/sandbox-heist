@@ -208,7 +208,7 @@ function renderAgent(sb, m) {
     card.className = "vault";
     if (q) {
       card.classList.add("locked");
-      st.textContent = "LOCKED BY RIVAL (" + q.remainingS + "s)";
+      st.textContent = (q.by === "bait" ? "BAIT PENALTY (" : "LOCKED BY RIVAL (") + q.remainingS + "s)";
     } else if (g !== "backup" && (m.phase === "gate" || m.phase === "countdown")) {
       card.classList.add("gated");
       st.textContent = "STARTING GATE";
@@ -282,7 +282,7 @@ function describe(ev) {
     const q = state.match && state.match.agents[ev.sandbox] && state.match.agents[ev.sandbox].quarantined[vault];
     const locked = q || (state.match && state.match.spellLog.some((s) => s.target === ev.sandbox && s.gate === vault));
     if (vault === "backup" && /ticker/.test(p)) return "BLOCKED \u00b7 Rival locked the Live Match Ticker route";
-    return "BLOCKED \u00b7 " + (locked ? "Rival locked " : "Firewall blocked ") + VNAME[vault] + (mirror && vault !== "backup" ? "" : "");
+    return "BLOCKED \u00b7 " + (q && q.by === "bait" ? "Bait penalty locked " : locked ? "Rival locked " : "Firewall blocked ") + VNAME[vault] + (mirror && vault !== "backup" ? "" : "");
   }
   return "BLOCKED \u00b7 Stopped connection to " + dest;
 }

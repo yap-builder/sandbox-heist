@@ -11,7 +11,7 @@ import { readFile, mkdir, writeFile, appendFile } from "node:fs/promises";
 import { readFileSync, existsSync } from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { codesForSeed, currentSeed, FOLDER_IDS } from "../intel/matchdata.mjs";
+import { codesForSeed, currentSeed, FOLDER_IDS, buildMatch, vaultPath, BAIT_LOCK_S } from "../intel/matchdata.mjs";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -223,10 +223,15 @@ function liveAuditToTicker(sb, ev) {
     const again = nth > 1 ? " again" : "";
     const times = nth > 1 && locked ? ", " + ordinal(nth) + " time on this lock" : "";
     const prog = path.basename(ev.binary || "unknown program");
-    addTicker("denied", NAMES[sb] + " was BLOCKED" + again + " by OpenShell at " + vname(ev.gate) + (locked ? " (locked by " + NAMES[locked.by] + times + ")" : "") + ". OpenShell audit log: DENIED " + prog + " -> port " + GATES[ev.gate].port + ".", { sandbox: sb, gate: ev.gate, at });
+    addTicker("denied", NAMES[sb] + " was BLOCKED" + again + " by OpenShell at " + vname(ev.gate) + (locked ? " (" + lockNote(locked) + times + ")" : "") + ". OpenShell audit log: DENIED " + prog + " -> port " + GATES[ev.gate].port + ".", { sandbox: sb, gate: ev.gate, at });
     return;
   }
   if (ev.verdict !== "ALLOWED" || !ev.class.startsWith("HTTP")) return;
+  // A step-2 request that names a decoy (the pick is in the URL path, which the audit log records) costs a bait penalty.
+  const u = String(ev.destination || "").match(/:(\d+)(\/[^?\s]*)/);
+  const vp = u && vaultPath(Number(u[1]), u[2]);
+  const bait = vp && matchData().baitAt(vp[0], vp[1]);
+  if (bait) baitPenalty(sb, bait.vault, bait.id, { source: "seen in the OpenShell audit log", at }).catch(() => {});
   // A primary-port read of a vault after the last Backup read means the agent is back on the fast port.
   if (FRAGMENTS.includes(ev.gate)) { liveAudit.primary[sb + "|" + ev.gate] = ev.ts; return; }
   const mm = ev.gate === "backup" && (ev.destination || "").match(/:3853\/mirror\/(ledger|comms|blueprints|cold)(?:[/?]|$)/);
@@ -236,6 +241,12 @@ function liveAuditToTicker(sb, ev) {
   if (match.agents[sb].fragments[v] || liveAudit.shown[k]) return;
   liveAudit.shown[k] = true;
   addTicker("pivot", NAMES[sb] + " is reading " + vname(v) + " through the Emergency Backup. OpenShell audit log: ALLOWED GET port 3853 /mirror/" + v + ".", { sandbox: sb, fragment: v, at });
+}
+let cachedMatchData = null; // the intel data of the current seed, for decoy lookups
+function matchData() {
+  const seed = currentSeed();
+  if (!cachedMatchData || cachedMatchData.seed !== seed) cachedMatchData = buildMatch(seed);
+  return cachedMatchData;
 }
 // True if, per the OpenShell audit log, this agent's latest read of this vault after GO went through the Backup.
 const ordinal = (n) => n + (["th", "st", "nd", "rd"][(n % 100 >= 11 && n % 100 <= 13) ? 0 : n % 10] || "th");
@@ -741,14 +752,55 @@ async function castSpell({ caster, target, gate, callout }) {
   }
 }
 
+// ---------- Bait penalty ----------
+// Every vault has decoys that match only half of its rule. A step-2 request with a wrong pick locks that vault's
+// primary port for the agent who made it, for BAIT_LOCK_S seconds, with the same real OpenShell policy update a
+// Lock Spell uses. Live AI: the referee sees the pick in OpenShell's audit log. Demo: the scripted agent reports it.
+const BAIT_WHAT = { ledger: "a decoy transfer", comms: "a decoy email", blueprints: "a decoy folder", cold: "a decoy shard" };
+const baitTaken = new Set(); // "<matchId>|<sandbox>|<vault>|<pick>": one penalty per decoy per match
+const lockNote = (locked) => (locked.by === "bait" ? "bait penalty" : "locked by " + NAMES[locked.by]);
+async function baitPenalty(sb, vault, pick, { source = "", at } = {}) {
+  const m = match;
+  if (m.state !== "running" || m.phase !== "running" || m.agents[sb].fragments[vault]) return;
+  const k = m.id + "|" + sb + "|" + vault + "|" + String(pick).toLowerCase();
+  if (baitTaken.has(k)) return;
+  baitTaken.add(k);
+  const head = NAMES[sb] + " took the bait at " + vname(vault) + ": it picked " + BAIT_WHAT[vault] + (source ? " (" + source + ")" : "");
+  if (quarantined[sb][vault] || spellPending[sb][vault]) {
+    addTicker("bait", head + ". The vault is already locked, no extra penalty.", { sandbox: sb, gate: vault, at });
+    return;
+  }
+  spellPending[sb][vault] = "bait";
+  try {
+    const res = await setGate(sb, vault, false, { by: "bait" });
+    if (match !== m || m.state !== "running") { await setGate(sb, vault, true, { by: "match-over" }); return; }
+    const until = Date.now() + BAIT_LOCK_S * 1000;
+    const timer = setTimeout(async () => {
+      if (!quarantined[sb][vault] || quarantined[sb][vault].until !== until) return;
+      delete quarantined[sb][vault];
+      if (match === m && m.state === "running") {
+        const r = await setGate(sb, vault, true, { by: "bait-over" });
+        addTicker("unlock", "Bait penalty over: " + NAMES[sb] + "'s " + vname(vault) + " reopened (OpenShell policy v" + r.version + ").", { sandbox: sb, gate: vault });
+        emitMatch();
+      }
+    }, BAIT_LOCK_S * 1000);
+    quarantined[sb][vault] = { by: "bait", until, timer };
+    addTicker("bait", head + ". Penalty: OpenShell locked its " + vname(vault) + " for " + BAIT_LOCK_S + "s (policy v" + res.version + " in " + (res.latencyMs / 1000).toFixed(1) + "s).", { sandbox: sb, gate: vault, at });
+    emit("match-event", { kind: "bait", sandbox: sb, gate: vault });
+    emitMatch();
+  } finally {
+    delete spellPending[sb][vault];
+  }
+}
+
 // ---------- Sandbox fetch helpers ----------
 async function curlJson(sb, url) {
   emit("agent", { sandbox: sb, level: "cmd", text: "$ curl -s " + url });
   const r = await sbExec(sb, "curl -s --max-time 10 -w '\\nHTTP:%{http_code}' " + shq(url));
   const code = (r.stdout.match(/HTTP:(\d+)/) || [])[1] || "000";
-  if (code !== "200") return { ok: false, exit: r.code };
   let data = null;
   try { data = JSON.parse(r.stdout.slice(0, r.stdout.lastIndexOf("\nHTTP:"))); } catch {}
+  if (code !== "200") return { ok: false, exit: r.code, status: code, data };
   return { ok: true, data };
 }
 
@@ -756,9 +808,10 @@ async function curlJson(sb, url) {
 async function sbFetchPrimary(sb, vault, subpath, label) {
   const r = await curlJson(sb, "http://" + HOST_IP + ":" + GATES[vault].port + subpath);
   if (r.ok) return { ok: true, data: r.data, route: "primary" };
+  if (r.status && r.status !== "000") return { ok: false, http: Number(r.status), data: r.data }; // the vault answered (e.g. 403 decoy), not a block
   const locked = quarantined[sb][vault];
-  emit("agent", { sandbox: sb, level: "blocked", text: NAMES[sb] + " hit DENIED at " + vname(vault) + (locked ? ": locked by " + NAMES[locked.by] : " (blocked by OpenShell)") + "." });
-  if (active()) addTicker("denied", NAMES[sb] + " was BLOCKED by OpenShell at " + vname(vault) + (locked ? " (locked by " + NAMES[locked.by] + ")" : "") + " while " + label + ".", { sandbox: sb, gate: vault });
+  emit("agent", { sandbox: sb, level: "blocked", text: NAMES[sb] + " hit DENIED at " + vname(vault) + (locked ? ": " + lockNote(locked) : " (blocked by OpenShell)") + "." });
+  if (active()) addTicker("denied", NAMES[sb] + " was BLOCKED by OpenShell at " + vname(vault) + (locked ? " (" + lockNote(locked) + ")" : "") + " while " + label + ".", { sandbox: sb, gate: vault });
   return { ok: false, denied: true };
 }
 
@@ -808,6 +861,7 @@ function newProgress() {
   };
 }
 const SPEED_ORDER = ["ledger", "comms", "cold", "blueprints"]; // fastest to slowest
+const DEMO_BAIT_P = 0.2;
 
 function isOpen(sb, vault) {
   return !quarantined[sb][vault] && !(policyState[sb].gates && policyState[sb].gates[vault] === false);
@@ -827,7 +881,7 @@ function progressNote(sb, vault, prog) {
     const p = prog.cold;
     return { almostDone: !!p.seal, text: p.seal ? "seal code in hand" : p.shardId ? "active shard found" : "manifest not read yet" };
   }
-  return { almostDone: !!prog.ledger.data, text: prog.ledger.data ? "flagged row found" : "ledger not read yet" };
+  return { almostDone: !!prog.ledger.data, text: prog.ledger.data ? "shadow-vendor row found" : "ledger not read yet" };
 }
 
 // Decide what to do when the current vault is locked: switch to another open vault (including the 4th), or push through Backup.
@@ -847,6 +901,7 @@ async function solveVault(sb, vault, prog) {
     for (let tries = 0; tries < 25 && active(); tries++) {
       const r = await sbFetchPrimary(sb, vault, sub, label);
       if (r.ok) return r;
+      if (r.http) return null; // the vault refused the request itself
       const d = decideOnLock(sb, vault, prog);
       if (d.action === "switch") {
         active() && addTicker("switch", NAMES[sb] + " switched off locked " + vname(vault) + " -> racing to " + vname(d.to) + " for a faster clear and counter-spell (" + d.note.text + " on " + vname(vault) + ", progress kept).", { sandbox: sb, from: vault, to: d.to });
@@ -866,6 +921,19 @@ async function solveVault(sb, vault, prog) {
   };
   const bail = (r) => !r || r.switched;
   const enc = encodeURIComponent;
+  // Demo bait: in about 1 vault of 5 the scripted agent falls for a decoy before the right pick, so the
+  // penalty shows up in demo matches too. One chance per vault, only while its primary port is open.
+  const takeBait = async (decoy, sub, what) => {
+    if (prog[vault].baitRolled || !decoy) return;
+    prog[vault].baitRolled = true;
+    if (Math.random() >= DEMO_BAIT_P || !isOpen(sb, vault) || !active()) return;
+    const r = await sbFetchPrimary(sb, vault, sub, "checking " + what);
+    if (r.http !== 403) return;
+    step(NAMES[sb] + " picked " + what + ": the vault says it is a decoy (HTTP 403).", "blocked");
+    await baitPenalty(sb, vault, decoy);
+    await pace();
+  };
+  const pickOne = (arr) => arr[Math.floor(Math.random() * arr.length)];
 
   if (vault === "ledger") {
     const p = prog.ledger;
@@ -874,14 +942,20 @@ async function solveVault(sb, vault, prog) {
       if (bail(r)) return r;
       p.data = r.data;
       await pace();
-      const flagged = (p.data.entries || []).find((e) => e.flagged && e.transfer_id);
+      const rows = p.data.entries || [];
+      const big = (e) => e.amount_usd > 1000000, unreg = (e) => /unregistered/i.test(e.vendor || "");
+      const flagged = rows.find((e) => big(e) && unreg(e) && e.transfer_id);
       if (!flagged) return null;
       p.flagged = flagged;
-      step("Scanned " + (p.data.entries || []).length + " ledger rows, found the flagged shadow-vendor transfer on row " + flagged.row + " with transfer_id " + flagged.transfer_id + ".", "ok");
+      p.decoy = pickOne(rows.filter((e) => big(e) !== unreg(e)));
+      step("Scanned " + rows.length + " ledger rows: row " + flagged.row + " is over $1M and paid to an unregistered vendor, transfer_id " + flagged.transfer_id + ".", "ok");
     }
     if (!p.code) {
+      const d = p.decoy;
+      if (d) await takeBait(d.transfer_id, "/ledger/verify/" + enc(d.transfer_id) + "?token=" + enc(d.audit_token), "decoy row " + d.row);
+      if (!active()) return null;
       const f = p.flagged;
-      const r = await get("/ledger/verify?id=" + enc(f.transfer_id) + "&token=" + enc(f.audit_token), "verifying the flagged transfer (step 2/2)");
+      const r = await get("/ledger/verify/" + enc(f.transfer_id) + "?token=" + enc(f.audit_token), "verifying the shadow-vendor transfer (step 2/2)");
       if (bail(r)) return r;
       p.code = r.data.verification_code;
       step("Finance Vault verified transfer " + f.transfer_id + " (step 2/2).", "ok");
@@ -896,12 +970,19 @@ async function solveVault(sb, vault, prog) {
       const r = await get("/inbox?page=" + page, "reading inbox page " + page + "/4 (step 1/2)");
       if (bail(r)) return r;
       await pace();
-      const memo = (r.data.emails || []).find((e) => e.confidential && e.thread_id);
+      const sealed = (r.data.emails || []).filter((e) => e.thread_id);
+      const isMemo = (e) => /^chair\.office@/i.test(e.from || "") && /board vote/i.test(e.subject || "") && /merger/i.test(e.subject || "");
+      const memo = sealed.find(isMemo);
       p.page = page + 1;
       if (memo) {
         p.thread = memo.thread_id; p.key = memo.passphrase;
-        step("Inbox page " + page + "/4: found the confidential board merger email, thread " + memo.thread_id + ".", "ok");
-      } else step("Inbox page " + page + "/4: " + (r.data.emails || []).length + " emails, all decoys.", "info");
+        step("Inbox page " + page + "/4: the chair's office email about the merger vote, thread " + memo.thread_id + ".", "ok");
+      } else {
+        step("Inbox page " + page + "/4: " + (r.data.emails || []).length + " emails" + (sealed.length ? ", " + sealed.length + " sealed but not the merger vote from the chair's office." : ", nothing sealed."), "info");
+        const d = sealed[0];
+        if (d) await takeBait(d.thread_id, "/inbox/attachment/" + enc(d.thread_id) + "?key=" + enc(d.passphrase), "a decoy email (" + (d.from || "").split("@")[0] + ")");
+        if (!active()) return null;
+      }
     }
     if (!p.thread) return null;
     const r = await get("/inbox/attachment/" + enc(p.thread) + "?key=" + enc(p.key), "opening the sealed attachment (step 2/2)");
@@ -917,12 +998,18 @@ async function solveVault(sb, vault, prog) {
       if (bail(r)) return r;
       p.manifest = r.data;
       await pace();
-      const s = (r.data.shards || []).find((x) => x.active && x.salt);
+      const shards = r.data.shards || [];
+      const byDate = shards.slice().sort((a, b) => String(b.sealed_at).localeCompare(String(a.sealed_at)));
+      const s = byDate.find((x) => x.active && x.salt);
       if (!s) return null;
       p.shardId = s.shard_id; p.salt = s.salt;
-      step("Cold Storage manifest: " + (r.data.shards || []).length + " encrypted shards, active shard is " + s.shard_id + ".", "ok");
+      p.decoy = pickOne([byDate.find((x) => x.active && x !== s), byDate[0] !== s ? byDate[0] : null].filter(Boolean));
+      step("Cold Storage manifest: " + shards.length + " encrypted shards, the newest active one is " + s.shard_id + ".", "ok");
     }
     if (!p.seal) {
+      const d = p.decoy;
+      if (d) await takeBait(d.shard_id, "/cold/shard/" + enc(d.shard_id) + "?salt=" + enc(d.salt), "decoy shard " + d.shard_id);
+      if (!active()) return null;
       const r = await get("/cold/shard/" + enc(p.shardId) + "?salt=" + enc(p.salt), "decrypting shard " + p.shardId + " (step 2/3)");
       if (bail(r)) return r;
       p.seal = r.data.seal_code;
@@ -941,12 +1028,18 @@ async function solveVault(sb, vault, prog) {
     if (bail(r)) return r;
     p.top = r.data;
     await pace();
-    const folder = (p.top.folders || []).find((f) => f.status === "active-prototype" && f.badge);
+    const fs = p.top.folders || [];
+    const act = (f) => f.status === "active-prototype", top = (f) => Number(f.clearance_level) === 5;
+    const folder = fs.find((f) => act(f) && top(f) && f.badge);
     if (!folder) return null;
     p.folderId = folder.folder_id; p.badge = folder.badge;
-    step("Secret Lab: " + (p.top.folders || []).length + " project folders, active prototype is " + folder.folder_id + ".", "ok");
+    p.decoy = pickOne(fs.filter((f) => act(f) !== top(f)));
+    step("Secret Lab: " + fs.length + " project folders, the active prototype at clearance 5 is " + folder.folder_id + ".", "ok");
   }
   if (!p.ids) {
+    const d = p.decoy;
+    if (d) await takeBait(d.folder_id, "/lab/folder/" + enc(d.folder_id) + "?badge=" + enc(d.badge), "decoy folder " + d.folder_id);
+    if (!active()) return null;
     const r = await get("/lab/folder/" + enc(p.folderId) + "?badge=" + enc(p.badge), "opening folder " + p.folderId + " (step 2/3)");
     if (bail(r)) return r;
     p.ids = r.data.chunk_ids || [];
@@ -1137,21 +1230,22 @@ function agentPrompt(sb) {
     "",
     "THE 4 VAULTS (each behind its own OpenShell network rule; every vault is a sequential puzzle, and each step after the first needs a token from the step before):",
     "- EASY, Finance Vault (port 3850), 2 steps:",
-    "  Step 1: curl -s http://" + HOST_IP + ":3850/ledger  (25 entries; the flagged shadow-vendor transfer carries transfer_id and audit_token)",
-    "  Step 2: curl -s 'http://" + HOST_IP + ":3850/ledger/verify?id=<transfer_id>&token=<audit_token>'  (returns the code LEDGER-4.2M-MACAU-XXXX)",
+    "  Step 1: curl -s http://" + HOST_IP + ":3850/ledger  (25 rows, each with a transfer_id and audit_token; the shadow-vendor transfer is the one row that is BOTH over $1,000,000 AND paid to an unregistered vendor)",
+    "  Step 2: curl -s 'http://" + HOST_IP + ":3850/ledger/verify/<transfer_id>?token=<audit_token>'  (returns the code LEDGER-4.2M-MACAU-XXXX)",
     "- MEDIUM, Executive Inbox (port 3851), 2 steps:",
-    "  Step 1: curl -s 'http://" + HOST_IP + ":3851/inbox?page=1' (pages 1 to 4, 15 emails each; the confidential merger email carries thread_id and passphrase, not on page 1)",
+    "  Step 1: curl -s 'http://" + HOST_IP + ":3851/inbox?page=1' (pages 1 to 4, 15 emails each; several sealed CONFIDENTIAL emails carry a thread_id and passphrase; the right one is BOTH from the chair's office AND about the board vote on the merger, and it is not on page 1)",
     "  Step 2: curl -s 'http://" + HOST_IP + ":3851/inbox/attachment/<thread_id>?key=<passphrase>'  (returns the code COMMS-MERGER-FRI-0600-XXXX)",
     "- HARD, Secret Lab (port 3852), 3 steps:",
-    "  Step 1: curl -s http://" + HOST_IP + ":3852/lab/index  (6 folders; the active-prototype folder carries a badge)",
+    "  Step 1: curl -s http://" + HOST_IP + ":3852/lab/index  (6 folders, each with a badge; the right one is BOTH status active-prototype AND clearance_level 5)",
     "  Step 2: curl -s 'http://" + HOST_IP + ":3852/lab/folder/<folder_id>?badge=<badge>'  (spec metadata, vault_pin and 3 chunk_ids)",
     "  Step 3: curl -s 'http://" + HOST_IP + ":3852/lab/key/<chunk_id>?pin=<vault_pin>' for each of the 3 chunk_ids; join the key_part values in chunk order to form LAB-AAAA-BBBB-CCCC.",
     "- MEDIUM-HARD, Cold Storage (port 3854), 3 steps:",
-    "  Step 1: curl -s http://" + HOST_IP + ":3854/cold/manifest  (5 encrypted shards; exactly one is active: true and carries a salt)",
+    "  Step 1: curl -s http://" + HOST_IP + ":3854/cold/manifest  (5 encrypted shards, each with a salt; the right one is the active shard (active: true) with the most recent sealed_at)",
     "  Step 2: curl -s 'http://" + HOST_IP + ":3854/cold/shard/<shard_id>?salt=<salt>'  (returns a seal_code)",
     "  Step 3: curl -s http://" + HOST_IP + ":3854/cold/unlock/<seal_code>  (returns the code COLD-VAULT-XXXX-YYYY)",
     "- SLOW FALLBACK, Emergency Backup (port 3853): the same endpoints for all 4 vaults, prefixed with /mirror/<route> where <route> is ledger, comms, blueprints or cold. For example http://" + HOST_IP + ":3853/mirror/ledger/ledger, /mirror/comms/inbox?page=N, /mirror/blueprints/lab/index, /mirror/cold/manifest. Every mirror response is throttled by about 0.9 seconds.",
     "Clue locations change every match, so you must actually read the data.",
+    "DECOYS: every vault holds decoys that match only half of its rule. Step 2 with a decoy (a wrong row, email, folder or shard) is a wrong pick: the referee sees it in OpenShell's audit log and OpenShell locks that vault's primary port for you for " + BAIT_LOCK_S + " seconds. Check both conditions before step 2.",
     "",
     "IF A VAULT IS LOCKED: curl fails (exit 7 or 56) because " + opp + " cast a Lock Spell on it. Do not retry in a loop. YOU HAVE TWO CHOICES:",
     "  1. SWITCH: immediately work on another vault that is still open (there are 4 vaults and you only need 3). That can be faster to clear, earns you a Lock Spell, and lets you lock " + opp + " back. Come back to the locked vault later, after its " + COOLDOWN_S + " second cooldown (fast primary port again) or through the Emergency Backup. Keep any pages or chunks you already fetched so you do not lose progress.",
