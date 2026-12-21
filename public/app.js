@@ -74,7 +74,7 @@ $("#launch").onclick = async () => {
     return;
   }
   const models = { alpha: $(".model", cols["arena-alpha"]).value, beta: $(".model", cols["arena-beta"]).value };
-  const r = await post("/api/match/start", { mode: "agent", models });
+  const r = await post("/api/match/start", { mode: "agent", models, series: $("#livemode").value === "series" });
   notice(r.error || "", !!r.error);
 };
 $("#reset").onclick = async () => {
@@ -186,7 +186,21 @@ function renderMatch(m) {
     w.textContent = "Press Run Demo Match to start";
     w.className = "winner";
   }
+  renderSeries(m.series);
   for (const sb of Object.keys(cols)) renderAgent(sb, m);
+}
+
+function renderSeries(sr) {
+  const bar = $("#seriesbar");
+  if (!sr) { bar.classList.add("hidden"); return; }
+  const w = sr.wins || {};
+  const score = "VIPER " + (w["arena-alpha"] || 0) + " \u2013 " + (w["arena-beta"] || 0) + " SPECTER";
+  const st = sr.state === "finished" ? (sr.winner ? "SERIES OVER \u00b7 " + SBS[sr.winner] + " wins" : "SERIES OVER \u00b7 drawn")
+    : sr.state === "aborted" ? "SERIES STOPPED"
+    : sr.state === "debrief" ? "ROUND " + sr.round + " OF " + sr.of + " DONE \u00b7 models are writing private lessons"
+    : "SERIES \u00b7 ROUND " + sr.round + " OF " + sr.of;
+  bar.textContent = st + " \u00b7 " + score;
+  bar.classList.remove("hidden");
 }
 
 function renderAgent(sb, m) {
@@ -228,7 +242,10 @@ function renderAgent(sb, m) {
 
 function renderClues(sb, a) {
   const box = $(".clues", cols[sb]);
-  box.innerHTML = VAULTS.map(([g, name, tier]) => {
+  const notes = (state.match && state.match.series && state.match.series.notes[sb]) || [];
+  const lessons = notes.length ? '<div class="lessons"><div class="lhead">Private lessons (the rival model never sees these)</div>' + notes.map((n) =>
+    '<div class="lround">After round ' + n.round + ":</div>" + (n.lines.length ? n.lines.map((l) => '<div class="lline">' + esc(l) + "</div>").join("") : '<div class="lline none">no lessons written</div>')).join("") + "</div>" : "";
+  box.innerHTML = lessons + VAULTS.map(([g, name, tier]) => {
     const f = a.fragments[g];
     return '<div class="clue ' + (f ? "got" : "") + '"><span class="cname">' + name + ' <small>' + tier + '</small></span><span class="ccode">' +
       (f ? esc(f.intel) + (f.route && /backup/i.test(f.route) ? ' <small>via Emergency Backup</small>' : "") : "not found yet") + "</span></div>";

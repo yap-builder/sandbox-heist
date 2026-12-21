@@ -16,6 +16,10 @@
     <div class="controls">
       <button id="simmatch" class="btn primary">Run Demo Match</button>
       <button id="launch" class="btn">Run Live AI Match</button>
+      <select id="livemode" class="modeselect" title="Single match: the models start fresh. Series of 3: after rounds 1 and 2 each model writes private lessons and reads them, with the earlier tickers, before the next round.">
+        <option value="single">Single match</option>
+        <option value="series">Series of 3 (with memory)</option>
+      </select>
       <button id="reset" class="btn ghost">Reset</button>
     </div>
     <div class="badges">
@@ -35,6 +39,7 @@
     <div class="center">
       <div class="timer" id="timer">00:00</div>
       <div class="winner" id="winner">Press Run Demo Match to start</div>
+      <div class="seriesbar hidden" id="seriesbar"></div>
       <div class="tickerhead">LIVE MATCH TICKER</div>
       <div class="ticker" id="ticker" aria-live="polite"><div class="tk empty">Waiting for the match to start</div></div>
     </div>

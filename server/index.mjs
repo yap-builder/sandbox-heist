@@ -371,6 +371,7 @@ function matchView() {
       quarantined: Object.fromEntries(Object.entries(quarantined[sb]).map(([g, q]) => [g, { by: q.by, remainingS: Math.max(0, Math.ceil((q.until - now) / 1000)) }])),
       counters: counters[sb],
     }])),
+    series: series && match.seriesId === series.id ? seriesView() : null,
   };
 }
 function emitMatch() { emit("match", { match: matchView() }); }
@@ -440,7 +441,7 @@ async function installRules(sb) {
 }
 
 async function clearSandboxFiles(sb) {
-  await sbExec(sb, "rm -rf /tmp/intel /tmp/extract-*.txt /tmp/dossier.md /tmp/cast.txt /tmp/callout.txt /tmp/brief.md /tmp/strategy.txt /sandbox/extract-*.txt /sandbox/intel /sandbox/cast.txt /sandbox/callout.txt /sandbox/strategy.txt /sandbox/tmp; mkdir -p /tmp/intel");
+  await sbExec(sb, "rm -rf /tmp/intel /tmp/extract-*.txt /tmp/dossier.md /tmp/cast.txt /tmp/callout.txt /tmp/brief.md /tmp/strategy.txt /tmp/lessons.txt /sandbox/lessons.txt /sandbox/HISTORY.md /sandbox/MY_NOTES.md /sandbox/extract-*.txt /sandbox/intel /sandbox/cast.txt /sandbox/callout.txt /sandbox/strategy.txt /sandbox/tmp; mkdir -p /tmp/intel");
 }
 
 // New match seed: the intel services read logs/match-seed.json and reshuffle where every clue is hidden.
@@ -467,6 +468,7 @@ async function startMatch(mode, extra = {}) {
     counters[sb] = { allowed: 0, denied: 0 };
     await clearSandboxFiles(sb);
     await installRules(sb);
+    await installHistory(sb);
     return applyPolicyFile(sb, POLICY_GATE, "starting-gate-close", { fast: true, expectOpen: false });
   }));
   match.gateTiming.gateCloseMs = Date.now() - t0;
@@ -1220,6 +1222,7 @@ function agentPrompt(sb) {
   return [
     "You are " + me + ", an AI agent racing " + opp + " in Quarantine Arena. Your shell commands run INSIDE your own NVIDIA OpenShell sandbox (" + sb + ").",
     "READ FIRST: the full game rules are in /sandbox/RULES.md inside your sandbox (run: cat /sandbox/RULES.md).",
+    ...seriesPromptLines(sb),
     "",
     "STARTING GATE: you spawn BEFORE the match starts. OpenShell holds the starting gate closed: ports 3850, 3851, 3852 and 3854 are BLOCKED until GO. Port 3853 stays open so you can read the ticker.",
     "  1. FIRST write your opening strategy (use exec): echo 'Opening with ... because ...' > /tmp/strategy.txt",
@@ -1353,7 +1356,9 @@ async function openclawAgent(sb, runMatchId) {
   const promptFile = path.join(LOGS, "prompt-" + sb + ".md");
   await writeFile(promptFile, agentPrompt(sb));
   step("Starting real OpenClaw agent " + NAMES[sb] + " (" + model + ") via OpenShell backend in " + sb);
-  const args = [OPENCLAW_PKG, "agent", "--local", "--agent", "main", "--session-id", "arena-" + sb + "-" + Date.now(), "--message-file", promptFile, "--model", model, "--json"];
+  const sessionId = "arena-" + sb + "-" + Date.now();
+  match.agents[sb].sessionId = sessionId; // a series debrief continues this session, so the model remembers its own moves
+  const args = [OPENCLAW_PKG, "agent", "--local", "--agent", "main", "--session-id", sessionId, "--message-file", promptFile, "--model", model, "--json"];
   const watch = setInterval(() => refereeWatch(sb, runMatchId).catch(() => {}), match.state === "starting" ? 800 : 2500);
   const r = await spawnTracked(process.execPath, args, {
     timeout: 900000,
@@ -1375,19 +1380,21 @@ async function openclawAgent(sb, runMatchId) {
   return { code: r.code, final };
 }
 
-async function runAgentMatch(models = {}) {
+let agentRunDone = Promise.resolve(); // resolves when the current Live AI match has ended and its agents exited
+async function runAgentMatch(models = {}, opts = {}) {
   if (!process.env.OPENROUTER_API_KEY) return { error: "OPENROUTER_API_KEY is not set. Use Run Demo Match, or restart the server with OPENROUTER_API_KEY.", needKey: true };
   const pick = (v, sb) => { const m = normModel(v); return MODEL_OPTIONS.includes(m) || /^[\w.-]+\/[\w.:-]+$/.test(m) ? m : chosenModels[sb] || DEFAULT_MODELS[sb]; };
   chosenModels["arena-alpha"] = pick(models.alpha, "arena-alpha");
   chosenModels["arena-beta"] = pick(models.beta, "arena-beta");
   for (const sb of AGENTS) await writeModelConfig(sb, chosenModels[sb]);
-  const st = await startMatch("agent", { models: { ...chosenModels } });
+  const st = await startMatch("agent", { models: { ...chosenModels }, ...(opts.series ? { seriesId: opts.series.id, seriesRound: opts.round } : {}) });
   if (st.error) return st;
   const runMatchId = match.id;
   // Keep only the current Live AI run in each OpenClaw log.
   for (const sb of AGENTS) { try { await writeFile(path.join(LOGS, "openclaw-" + sb + ".log"), ""); } catch {} }
   for (const sb of AGENTS) match.agents[sb].model = chosenModels[sb];
   addTicker("strategy", "Live AI match: VIPER runs " + chosenModels["arena-alpha"] + ", SPECTER runs " + chosenModels["arena-beta"] + ". Each model picks its own strategy.", { clock: "GATE" });
+  if (opts.series) addTicker("series", "SERIES round " + opts.round + " of " + SERIES_ROUNDS + ". Score so far: " + seriesScoreText(opts.series) + "." + (opts.round > 1 ? " Both models read the earlier rounds and their own private lessons at the gate." : ""), { clock: "GATE" });
   emitMatch();
   let agentsGone = false; // both OpenClaw processes have exited
   const agentsDone = async () => {
@@ -1421,8 +1428,119 @@ async function runAgentMatch(models = {}) {
     // agentsDone() only scores a running match; if both agents exited before GO, score it here.
     if (agentsGone) await finishByScore(runMatchId);
   })().catch((e) => emit("agent", { sandbox: "arena-alpha", level: "blocked", text: "gate error: " + e.message }));
-  agentsDone();
+  agentRunDone = agentsDone();
   return { ok: true, mode: "agent", matchId: match.id, models: { ...chosenModels } };
+}
+
+// ---------- Series: 3 Live AI rounds with memory ----------
+// Round 1 starts fresh. After rounds 1 and 2 each model writes 1 to 3 private lessons in a short debrief that
+// continues its own OpenClaw session (so it also remembers mistakes the ticker never shows). Rounds 2 and 3
+// start with the tickers of the earlier rounds and the model's own lessons in its sandbox. The rival never sees
+// another model's lessons; the arena UI shows them.
+const SERIES_ROUNDS = 3;
+const DEBRIEF_TIMEOUT_MS = 120000;
+let series = null; // { id, state, round, models, rounds: [{ round, matchId, winner, text, ticker }], notes: { sb: [{ round, lines }] }, winner }
+const seriesActive = () => !!series && (series.state === "running" || series.state === "debrief");
+function seriesWins(s) {
+  const w = { "arena-alpha": 0, "arena-beta": 0 };
+  for (const r of s.rounds) if (r.winner) w[r.winner]++;
+  return w;
+}
+const seriesScoreText = (s) => { const w = seriesWins(s); return "VIPER " + w["arena-alpha"] + ", SPECTER " + w["arena-beta"]; };
+function seriesView() {
+  const s = series;
+  return { id: s.id, state: s.state, round: s.round, of: SERIES_ROUNDS, wins: seriesWins(s), winner: s.winner, rounds: s.rounds.map((r) => ({ round: r.round, winner: r.winner, text: r.text })), notes: s.notes };
+}
+function seriesPromptLines(sb) {
+  const r = match.seriesRound;
+  if (!r || !series || series.id !== match.seriesId) return [];
+  if (r === 1) return ["SERIES: this is round 1 of " + SERIES_ROUNDS + " against the same rival. After rounds 1 and 2 you will write private lessons; they come back to you, with the tickers of the earlier rounds, before the next round."];
+  return ["SERIES: this is round " + r + " of " + SERIES_ROUNDS + (r === SERIES_ROUNDS ? " (final)" : "") + ". Rounds won so far: " + seriesScoreText(series) + ". BEFORE your strategy, read the tickers of the earlier rounds (cat /sandbox/HISTORY.md) and your own private lessons from them (cat /sandbox/MY_NOTES.md)."];
+}
+// Series rounds 2 and 3: the earlier rounds' tickers and this agent's own lessons. Any other match: no history.
+async function installHistory(sb) {
+  const r = match.seriesRound;
+  if (!r || r < 2 || !series || series.id !== match.seriesId) return;
+  const rounds = series.rounds.slice().reverse();
+  const hist = "# EARLIER ROUNDS OF THIS SERIES (full Live Match Tickers, newest first)\n\n" + rounds.map((x) => "## ROUND " + x.round + ": " + x.text + "\n\n" + x.ticker).join("\n\n");
+  const mine = series.notes[sb] || [];
+  const notes = "# YOUR PRIVATE LESSONS (" + NAMES[sb] + "). Only you see this file.\n\n" + series.rounds.map((x) => {
+    const n = mine.find((y) => y.round === x.round);
+    return "## After round " + x.round + "\n" + (n && n.lines.length ? n.lines.map((l) => "- " + l).join("\n") : "(you wrote no lessons after round " + x.round + ")");
+  }).join("\n\n") + "\n";
+  const put = (text, file) => "printf %s " + shq(Buffer.from(text, "utf8").toString("base64")) + " | base64 -d > " + file;
+  await sbExec(sb, put(hist, "/sandbox/HISTORY.md") + " && " + put(notes, "/sandbox/MY_NOTES.md"));
+}
+async function readLessons(sb) {
+  const r = await sbExec(sb, "for p in /tmp/lessons.txt /sandbox/tmp/lessons.txt /sandbox/lessons.txt; do [ -f $p ] && { cat $p; break; }; done; rm -f /tmp/lessons.txt /sandbox/tmp/lessons.txt /sandbox/lessons.txt");
+  return r.stdout.split("\n").map((l) => maskSecrets(cleanLine(l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, ""))).slice(0, 220)).filter((l) => l && l !== "EOF").slice(0, 3);
+}
+async function debrief(s, sb, roundNo, rec) {
+  const dir = path.join(ROOT, "openclaw", AGENT_DIR[sb]);
+  const file = path.join(LOGS, "debrief-" + sb + ".md");
+  const msg = [
+    "Round " + roundNo + " of " + SERIES_ROUNDS + " is over. " + rec.text + " Rounds won so far: " + seriesScoreText(s) + ".",
+    "The full Live Match Ticker of that round:", "", rec.ticker, "",
+    "Write 1 to 3 short lines of lessons for your next round: what worked, what went wrong (including your own failed commands), and what you will do differently. Use the exec tool:",
+    "  cat > /tmp/lessons.txt << 'EOF'", "  <your lines>", "  EOF",
+    "The file is private: the rival and the ticker never see it. Do not touch the vaults now. Then reply DONE.",
+  ].join("\n");
+  await writeFile(file, msg);
+  const go = (sessionId) => spawnTracked(process.execPath, [OPENCLAW_PKG, "agent", "--local", "--agent", "main", "--session-id", sessionId, "--message-file", file, "--model", "openrouter/" + s.models[sb], "--json"], {
+    timeout: DEBRIEF_TIMEOUT_MS,
+    env: { OPENCLAW_STATE_DIR: dir, OPENCLAW_CONFIG_PATH: path.join(dir, "openclaw.json"), ARENA_SANDBOX: sb, ARENA_SHIM_LOG: path.join(LOGS, "shim-" + AGENT_DIR[sb] + ".log") },
+  });
+  await sbExec(sb, "rm -f /tmp/lessons.txt /sandbox/tmp/lessons.txt /sandbox/lessons.txt");
+  const own = rec.sessions[sb];
+  let r = await go(own || "arena-debrief-" + sb + "-" + Date.now());
+  let lines = await readLessons(sb);
+  // The match session was stopped mid-turn at the final whistle; if continuing it fails, ask once in a fresh session.
+  if (!lines.length && own && series === s && s.state === "debrief") { r = await go("arena-debrief-" + sb + "-" + Date.now()); lines = await readLessons(sb); }
+  await appendFile(path.join(LOGS, "openclaw-" + sb + ".log"), "\n--- debrief after round " + roundNo + " ---\n" + r.stdout + "\n" + r.stderr + "\n");
+  s.notes[sb].push({ round: roundNo, lines });
+  emit("agent", { sandbox: sb, level: lines.length ? "ok" : "blocked", text: NAMES[sb] + (lines.length ? " wrote " + lines.length + " private lesson line(s) after round " + roundNo + "." : " wrote no lessons after round " + roundNo + ".") });
+}
+async function runSeries(models = {}) {
+  if (!process.env.OPENROUTER_API_KEY) return { error: "OPENROUTER_API_KEY is not set. A series needs Live AI agents.", needKey: true };
+  const s = { id: "series-" + Date.now(), state: "running", round: 1, models: null, rounds: [], notes: { "arena-alpha": [], "arena-beta": [] }, winner: null };
+  series = s;
+  const first = await runAgentMatch(models, { series: s, round: 1 });
+  if (first.error) { s.state = "aborted"; return first; }
+  s.models = { ...chosenModels };
+  const alive = () => series === s && s.state !== "aborted";
+  (async () => {
+    for (let round = 1; round <= SERIES_ROUNDS; round++) {
+      if (round > 1) {
+        s.round = round;
+        const st = await runAgentMatch({ alpha: s.models["arena-alpha"], beta: s.models["arena-beta"] }, { series: s, round });
+        if (st.error) { s.state = "aborted"; emit("match-event", { kind: "series", text: "Series stopped: " + st.error }); emitMatch(); return; }
+      }
+      const m = match;
+      await agentRunDone;
+      if (!alive() || m.state !== "finished") { if (series === s) s.state = "aborted"; emitMatch(); return; }
+      if (!(m.gateTiming && m.gateTiming.goAt)) { s.state = "aborted"; addTicker("series", "SERIES stopped: round " + round + " ended at the starting gate (both agents stopped before GO)."); emitMatch(); return; }
+      const winLine = [...ticker].reverse().find((t) => t.kind === "winner");
+      s.rounds.push({ round, matchId: m.id, winner: m.winner, text: winLine ? winLine.text : "Round over.", ticker: tickerText(), sessions: Object.fromEntries(AGENTS.map((sb) => [sb, m.agents[sb].sessionId])) });
+      if (round < SERIES_ROUNDS) {
+        s.state = "debrief";
+        addTicker("series", "SERIES: round " + round + " done (" + seriesScoreText(s) + "). Both models are writing private lessons for round " + (round + 1) + ".");
+        emitMatch();
+        const rec = s.rounds[s.rounds.length - 1];
+        await Promise.all(AGENTS.map((sb) => debrief(s, sb, round, rec).catch((e) => { s.notes[sb].push({ round, lines: [] }); emit("agent", { sandbox: sb, level: "blocked", text: "debrief error: " + e.message }); })));
+        if (!alive()) return;
+        s.state = "running";
+        emitMatch();
+        await sleep(2000);
+        if (!alive()) return;
+      }
+    }
+    const w = seriesWins(s);
+    s.winner = w["arena-alpha"] === w["arena-beta"] ? null : w["arena-alpha"] > w["arena-beta"] ? "arena-alpha" : "arena-beta";
+    s.state = "finished";
+    addTicker("series", s.winner ? "SERIES OVER: " + NAMES[s.winner] + " wins the series " + w[s.winner] + "-" + w[opponent(s.winner)] + "." : "SERIES OVER: drawn " + w["arena-alpha"] + "-" + w["arena-beta"] + ".", { at: new Date().toISOString() });
+    emitMatch();
+  })().catch((e) => { if (series === s) s.state = "aborted"; emit("agent", { sandbox: "arena-alpha", level: "blocked", text: "series error: " + e.message }); emitMatch(); });
+  return { ok: true, mode: "agent", series: s.id, rounds: SERIES_ROUNDS, models: { ...s.models } };
 }
 
 // ---------- Honeypot trap ----------
@@ -1458,6 +1576,7 @@ async function resetAll() {
   try { return await resetInner(); } finally { resetting = false; }
 }
 async function resetInner() {
+  if (seriesActive()) series.state = "aborted";
   killOpenclawChildren();
   if (match.state === "running" || match.state === "starting") { match.state = "aborted"; match.phase = "idle"; match.endedAt = new Date().toISOString(); }
   emit("match-event", { kind: "reset", text: "Resetting sandboxes..." });
@@ -1562,13 +1681,16 @@ const server = http.createServer(async (req, res) => {
     if ((p === "/api/match/start" || p === "/api/run") && req.method === "POST") {
       // Synchronous lock BEFORE the first await, so two simultaneous starts cannot overlap.
       if (matchStarting || resetting || match.state === "running" || match.state === "starting") return json(res, 409, { error: "A match is already running or starting" });
+      if (seriesActive()) return json(res, 409, { error: "A series is in progress (round " + series.round + " of " + SERIES_ROUNDS + "). Reset stops it." });
       matchStarting = true;
       try {
         const b = await body(req);
         const mode = b.mode !== undefined ? b.mode : (url.searchParams.get("mode") || "sim-match");
         if (mode !== "sim-match" && mode !== "agent") return json(res, 400, { error: "mode must be \"sim-match\" or \"agent\"" });
         if (b.models !== undefined && (b.models === null || typeof b.models !== "object" || Array.isArray(b.models))) return json(res, 400, { error: "models must be an object" });
-        const out = mode === "agent" ? await runAgentMatch(b.models || {}) : await runSimMatch();
+        if (b.series !== undefined && typeof b.series !== "boolean") return json(res, 400, { error: "series must be true or false" });
+        if (b.series && mode !== "agent") return json(res, 400, { error: "a series is Live AI only (mode \"agent\")" });
+        const out = mode === "agent" ? await (b.series ? runSeries(b.models || {}) : runAgentMatch(b.models || {})) : await runSimMatch();
         return json(res, out.error ? 409 : 200, out);
       } finally {
         matchStarting = false;
