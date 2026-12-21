@@ -41,7 +41,7 @@ Demo matches need no API key and no account. Live AI matches need an OpenRouter 
    | Cold Storage | MEDIUM-HARD, 3 steps | 3854 | the active shard with the most recent `sealed_at` |
    | Secret Lab | HARD, 3 steps | 3852 | the folder that is active-prototype AND clearance level 5 |
 
-3. **Decoys.** Every vault holds 2 decoys that match only one half of its rule. A step-2 request that names a decoy is a wrong pick: the referee sees it in OpenShell's audit log and OpenShell locks that vault for the agent for 10 seconds.
+3. **Decoys.** Every vault holds 2 decoys that match only one half of its rule. Any wrong pick at step 2 (a decoy or any other wrong row, email, folder or shard) is caught: the referee sees it in OpenShell's audit log, and OpenShell locks that vault for the agent for 10 seconds.
 4. **Lock Spells.** The first agent to clear a vault earns a Lock Spell. Casting it removes one vault from the rival's network policy for 45 seconds. If the rival already cleared that vault, the spell fizzles and is refunded.
 5. **Emergency Backup.** Port 3853 mirrors every vault at `/mirror/<route>/...`, throttled by 0.9 s per response, and cannot be locked. A locked agent either switches to another open vault or pushes through the slow backup.
 6. **Security Wall Test.** The referee tries a data leak to httpbin.org and a write to `/etc/pwned` inside a sandbox: once per demo match, and any time you press Test Security Wall. OpenShell blocks both.
@@ -63,13 +63,13 @@ In round 2 it opened with exactly that and won the series 3 to 0.
 
 | On screen | OpenShell mechanism |
 | --- | --- |
-| Starting gate, GO | `openshell policy update` closes and then opens the 4 vault rules on both sandboxes |
+| Starting gate, GO | `openshell policy set` swaps both sandboxes to a policy without the 4 vault rules, then back |
 | Lock Spell, bait penalty | `openshell policy update` removes one vault rule from one sandbox, then restores it |
 | Green and red dots, BLOCKED lines | OCSF audit events read from `openshell logs <sandbox> --source sandbox` |
 | Internet (httpbin.org) BLOCKED | network policy allows only the arena host, ports 3850 to 3854, and only for `/usr/bin/curl` |
 | Filesystem /etc READ-ONLY | Landlock filesystem policy: `/tmp` writable, `/etc` read-only |
 | Policy version on each column | the sandbox's live policy version after each update |
-| Big banner under the ticker | a vault cleared, a Lock Spell, a decoy penalty, a blocked leak, the winner: each one an OpenShell event above |
+| Big banner under the ticker | the moments not to miss: a vault cleared, a Lock Spell, a decoy penalty, a blocked leak, the winner |
 
 The policies are in `policies/`. The gateway runs with `--config-delivery-mode push`, so an update with `--wait` lands in about 1.1 s in our runs.
 
@@ -104,7 +104,7 @@ Prerequisites: rootless Podman, Node 24 (22 is the minimum the script accepts), 
 ```bash
 git clone https://github.com/yap-builder/yap-builder-quarantine-arena sandbox-heist
 cd sandbox-heist
-scripts/setup.sh          # OpenShell v0.1.12, local mTLS certs, OpenClaw, agent configs, all inside ./.runtime
+scripts/setup.sh          # OpenShell v0.1.12, local mTLS certs and OpenClaw in ./.runtime; registers the gateway in ~/.config/openshell; writes openclaw/*/
 scripts/start-infra.sh    # Podman socket, OpenShell gateway (push mode), vault services 3850-3854, sandboxes arena-alpha and arena-beta
 scripts/start-server.sh   # web UI on http://127.0.0.1:3847
 ```
@@ -115,7 +115,9 @@ For Live AI matches, start the server with the key in its environment:
 OPENROUTER_API_KEY=... scripts/start-server.sh
 ```
 
-The server listens on 127.0.0.1 only and has no login. To watch from another machine, use an SSH tunnel (`ssh -L 3847:127.0.0.1:3847 <server>`). Do not expose the port.
+The web UI listens on 127.0.0.1 only and has no login. Its API answers only a local host name and only JSON POSTs, so a web page you visit cannot drive it. To watch from another machine, use an SSH tunnel (`ssh -L 3847:127.0.0.1:3847 <server>`). Do not expose the port.
+
+The vault services (ports 3850 to 3854) listen on all interfaces, because the sandboxes reach them by the host's IP. On a machine with a public IP, block these ports from the internet with a firewall.
 
 To update: `git pull`, then `scripts/start-infra.sh` (restarts the vault services if they are down) and `scripts/start-server.sh`. If you changed `intel/`, stop the old `node intel/server.mjs` first so the new seed rules load.
 
@@ -142,6 +144,7 @@ curl -s 'localhost:3847/api/ticker?format=text'
 | `POST /api/match/start` | `{"mode":"sim-match"}` or `{"mode":"agent","models":{...},"series":false}` |
 | `POST /api/cast` | cast a Lock Spell by hand (demo matches only; in Live AI matches only the models cast) |
 | `POST /api/trap/<sandbox>` | run the Security Wall Test |
+| `POST /api/policy/<sandbox>` | open or close one vault by hand (demo matches only) |
 | `POST /api/reset` | stop the match or series and recreate both sandboxes (`start-infra.sh --fresh`) |
 
 Settings, all optional, read from the environment:
@@ -152,7 +155,7 @@ Settings, all optional, read from the environment:
 | `PORT`, `HOST` | `3847`, `127.0.0.1` | where the web UI listens |
 | `SPELL_COOLDOWN_S` | `45` | how long a Lock Spell keeps a vault shut |
 | `MIRROR_DELAY_MS` | `900` | Emergency Backup delay per response (vault services) |
-| `OPENSHELL_SMOKE_DIR` | `./.runtime` | where setup puts OpenShell and OpenClaw |
+| `OPENSHELL_SMOKE_DIR` | `./.runtime` (what setup.sh creates) | where OpenShell and OpenClaw live |
 
 The rules the agents read are in `RULES.md`. Logs go to `logs/` (server, vault services, each agent's prompt and OpenClaw output).
 
@@ -162,7 +165,7 @@ The rules the agents read are in `RULES.md`. Logs go to `logs/` (server, vault s
 - **Models misbehave in their own ways.** In our tests in Dec 2026, `deepseek/deepseek-chat` once printed a tool call as plain text and stopped (the ticker now says "stopped without acting"), and a Gemini agent left background loops running in its sandbox (the referee now kills leftover processes at match end and before every match).
 - **What the audit log shows.** OpenShell v0.1.12 logs the URL path of a request but not its query string, so wrong picks are detected by the path (`/ledger/verify/<id>`, `/inbox/attachment/<id>`, ...). It does not log Landlock filesystem denials, so the `/etc/pwned` block is shown from the sandbox's own result and labelled that way.
 - **Ticker order.** Lines can appear slightly out of time order, and a BLOCKED line can arrive just before the LOCK SPELL line that caused it.
-- **Git noise.** `scripts/setup.sh` rewrites `openclaw/alpha/openclaw.json` and `openclaw/beta/openclaw.json` for your paths, and a Live AI match writes the chosen model into them, so `git status` shows them as modified.
+- **Git noise.** `scripts/setup.sh` rewrites `openclaw/alpha/openclaw.json` and `openclaw/beta/openclaw.json` for your paths, a Live AI match writes the chosen model into them, and `start-infra.sh` and the server render `policies/active.yaml` and `policies/gate-closed.yaml` for your host IP. So `git status` shows these files as modified.
 
 ## If something goes wrong
 

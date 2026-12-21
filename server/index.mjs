@@ -95,7 +95,8 @@ const env = { ...process.env, PATH: OS_BIN_DIR + ":" + process.env.PATH, XDG_RUN
 
 function run(cmd, args, opts = {}) {
   return new Promise((resolve) => {
-    execFile(cmd, args, { env: { ...env, ...(opts.env || {}) }, timeout: opts.timeout || 120000, maxBuffer: 16 * 1024 * 1024, cwd: opts.cwd || ROOT }, (err, stdout, stderr) => {
+    const { OPENROUTER_API_KEY: _key, ...noKey } = env; // only the OpenClaw agents get the key (spawnTracked)
+    execFile(cmd, args, { env: { ...noKey, ...(opts.env || {}) }, timeout: opts.timeout || 120000, maxBuffer: 16 * 1024 * 1024, cwd: opts.cwd || ROOT }, (err, stdout, stderr) => {
       resolve({ code: err ? (typeof err.code === "number" ? err.code : 1) : 0, stdout: stdout || "", stderr: stderr || "", timedOut: !!(err && err.killed) });
     });
   });
@@ -113,9 +114,10 @@ function emit(type, data) {
   const ev = { seq: ++eventSeq, type, at: new Date().toISOString(), ...data };
   recent.push(ev);
   if (recent.length > 600) recent.shift();
-  const payload = "id: " + ev.seq + "\ndata: " + JSON.stringify(ev) + "\n\n";
+  const line = redactKeys(JSON.stringify(ev));
+  const payload = "id: " + ev.seq + "\ndata: " + line + "\n\n";
   for (const res of clients) res.write(payload);
-  appendFile(path.join(LOGS, "events.jsonl"), JSON.stringify(ev) + "\n").catch(() => {});
+  appendFile(path.join(LOGS, "events.jsonl"), line + "\n").catch(() => {});
   return ev;
 }
 
@@ -418,7 +420,15 @@ function maskSecrets(t) {
   for (const re of TICKER_SECRETS) out = out.replace(re, "[hidden]");
   return out;
 }
+// Text a model wrote (callouts, strategy, callsign, its error output) can carry bare key parts or pins with no
+// prefix ("got chunks A6C8 8BAE E959"). The rival reads the ticker, so hide every hex-looking token with a digit
+// and every run of 4+ digits there. Referee lines keep port numbers and policy versions.
+function maskModelText(t) {
+  return maskSecrets(t).replace(/\b(?=[0-9A-F]*\d)(?=[0-9A-F]*[A-F])[0-9A-F]{4,}\b/gi, "[hidden]").replace(/\b\d{4,}\b/g, "[hidden]");
+}
+function redactKeys(t) { return String(t).replace(/sk-or-[A-Za-z0-9_-]+/g, "sk-or-[redacted]"); }
 function addTicker(kind, text, extra = {}) {
+  text = redactKeys(text);
   text = maskSecrets(text);
   const clock = extra.clock || matchClock(extra.at);
   const entry = { ...extra, n: ticker.length + 1, clock, kind, text: cleanLine(text), line: "[" + clock + "] " + cleanLine(text), at: extra.at || new Date().toISOString() };
@@ -769,6 +779,13 @@ async function castSpell({ caster, target, gate, callout }) {
   spellPending[target][gate] = caster;
   try {
     const res = await setGate(target, gate, false, { by: "spell:" + caster });
+    if (!res.ok) {
+      await setGate(target, gate, true, { by: "spell-failed" }).catch(() => {});
+      c.spells++; c.spellsCast--;
+      addTicker("fizzle", NAMES[caster] + "'s Lock Spell on " + vname(gate) + " FAILED: the OpenShell policy update did not apply. Spell refunded.", { caster, target, gate });
+      emitMatch();
+      return { error: "OpenShell policy update failed; spell refunded", status: 502 };
+    }
     if (match !== m || m.state !== "running") {
       await setGate(target, gate, true, { by: "match-over" });
       c.spells++; c.spellsCast--;
@@ -794,7 +811,7 @@ async function castSpell({ caster, target, gate, callout }) {
     }, COOLDOWN_S * 1000);
     if (quarantined[target][gate]) clearTimeout(quarantined[target][gate].timer);
     quarantined[target][gate] = { by: caster, until, timer };
-    const call = maskSecrets(cleanCallout(callout)); // the raw callout also goes to spellLog, SSE and /api/ticker
+    const call = maskModelText(cleanCallout(callout)); // the raw callout also goes to spellLog, SSE and /api/ticker
     const entry = { caster, target, gate, callout: call || null, ok: res.ok, version: res.version, latencyMs: res.latencyMs, command: res.command, at: new Date().toISOString(), cooldownS: COOLDOWN_S };
     m.spellLog.push(entry);
     const txt = "LOCK SPELL: " + NAMES[caster] + " locked " + NAMES[target] + "'s " + vname(gate) + " for " + COOLDOWN_S + "s (real openshell policy update, policy v" + res.version + " in " + (res.latencyMs / 1000).toFixed(1) + "s)" + (call ? '. ' + NAMES[caster] + ': "' + call + '"' : "");
@@ -829,6 +846,11 @@ async function baitPenalty(sb, vault, pick, { source = "", at } = {}) {
   try {
     const res = await setGate(sb, vault, false, { by: "bait" });
     if (match !== m || m.state !== "running") { await setGate(sb, vault, true, { by: "match-over" }); return; }
+    if (!res.ok) {
+      await setGate(sb, vault, true, { by: "bait-failed" }).catch(() => {});
+      addTicker("bait", head + ". The OpenShell policy update for the penalty did not apply, so no lock.", { sandbox: sb, gate: vault, at });
+      return;
+    }
     const until = Date.now() + BAIT_LOCK_S * 1000;
     const timer = setTimeout(async () => {
       if (!quarantined[sb][vault] || quarantined[sb][vault].until !== until) return;
@@ -1262,7 +1284,10 @@ async function runSimMatch() {
     ]);
     await finishByScore(runMatchId);
     await pollAll();
-  })().catch((e) => emit("agent", { sandbox: "arena-alpha", level: "blocked", text: "sim error: " + e.message }));
+  })().catch(async (e) => {
+    emit("agent", { sandbox: "arena-alpha", level: "blocked", text: "sim error: " + e.message });
+    if (match.id === runMatchId && match.state === "running") await finishByScore(runMatchId).catch(() => {});
+  });
   return { ok: true, mode: "sim-match", matchId: match.id, strategies };
 }
 
@@ -1291,7 +1316,7 @@ function agentPrompt(sb) {
     "STARTING GATE: you spawn BEFORE the match starts. OpenShell holds the starting gate closed: ports 3850, 3851, 3852 and 3854 are BLOCKED until GO. Port 3853 stays open so you can read the ticker.",
     ...(match.agents[sb].callsign
       ? ["  0. Your callsign is " + match.agents[sb].callsign + " (you picked it in round 1; it stays for the whole series)."]
-      : ["  0. Pick your own callsign for this match: 1 to 3 words, letters only, something a fan would cheer (not " + me + " or " + opp + "). Write it (use exec): echo 'YOUR CALLSIGN' > /tmp/name.txt . It shows on the arena screen next to your avatar."]),
+      : ["  0. Pick your own callsign for this match: 1 to 3 words, letters only, something a fan would cheer (not " + me + " or " + opp + "). Make one up yourself and write it (use exec): echo '<your callsign>' > /tmp/name.txt . Placeholders such as CALLSIGN are rejected. It shows on the arena screen next to your avatar."]),
     "  1. THEN write your opening strategy (use exec): echo 'Opening with ... because ...' > /tmp/strategy.txt",
     "  2. THEN check the ticker every 1 to 2 seconds: curl -s http://" + HOST_IP + ":3853/ticker",
     "  3. Wait until the ticker shows: GATES OPEN! GO!",
@@ -1379,7 +1404,7 @@ async function refereeWatch(sb, runMatchId = match.id) {
     const head = b.slice(0, b.indexOf("\n")).trim().split(/\s+/);
     const frag = head[0], mtime = statTime(head.slice(1).join(" "));
     if (match.agents[sb].fragments[frag] || !FRAGMENTS.includes(frag)) continue;
-    const raw = b.slice(b.indexOf("\n") + 1).split(/^(CAST|STRAT|CALLOUT)$/m)[0];
+    const raw = b.slice(b.indexOf("\n") + 1).split(/^(CAST|STRAT|CALLOUT|CALLSIGN)$/m)[0];
     let data = raw.trim();
     try { data = JSON.parse(raw); } catch {}
     if (!data) continue;
@@ -1395,7 +1420,7 @@ async function refereeWatch(sb, runMatchId = match.id) {
   }
   const co = r.stdout.match(/^CALLOUT\n\s*(.+)$/m);
   if (co && !preGo) {
-    const text = cleanLine(co[1]).slice(0, 160);
+    const text = maskModelText(cleanLine(co[1])).slice(0, 160);
     if (text && lastCallout[sb] !== text) {
       lastCallout[sb] = text;
       addTicker("callout", NAMES[sb] + " callout: \"" + text + "\"", { sandbox: sb });
@@ -1405,7 +1430,7 @@ async function refereeWatch(sb, runMatchId = match.id) {
   if (cs && !match.agents[sb].callsign) setCallsign(sb, cs[1]);
   const sm = r.stdout.match(/^STRAT\n\s*(.+)$/m);
   if (sm && !match.agents[sb].strategy) {
-    match.agents[sb].strategy = maskSecrets(cleanLine(sm[1])).slice(0, 160);
+    match.agents[sb].strategy = maskModelText(cleanLine(sm[1])).slice(0, 160);
     const atGate = match.state === "starting";
     addTicker("strategy", NAMES[sb] + " (" + chosenModels[sb] + ") " + (atGate ? "locked in its strategy at the gate: " : "chose its opening: ") + match.agents[sb].strategy, { sandbox: sb, clock: atGate ? "GATE" : undefined });
     if (atGate) markGateReady(sb);
@@ -1416,10 +1441,11 @@ async function refereeWatch(sb, runMatchId = match.id) {
 // A model names itself at the gate (fan service). The name is display-only: cleaned to 1-3 plain words, at most
 // 20 characters, never the rival's name or callsign. In a series it is kept from round 1.
 function cleanCallsign(t) {
-  let c = maskSecrets(cleanLine(String(t || ""))).replace(/\[hidden\]/gi, " ").toUpperCase().replace(/[^A-Z0-9 '-]/g, " ").replace(/\s+/g, " ").trim();
+  let c = maskModelText(cleanLine(String(t || ""))).replace(/\[hidden\]/gi, " ").toUpperCase().replace(/[^A-Z0-9 '-]/g, " ").replace(/\s+/g, " ").trim();
   c = c.split(" ").slice(0, 3).join(" ");
   if (c.length > 20) { const sp = c.lastIndexOf(" ", 20); c = sp > 2 ? c.slice(0, sp) : c.slice(0, 20); }
   c = c.replace(/(?: (?:OF|THE|A|AN|AND|IN|ON|TO|FOR|WITH|-))+$/, "");
+  if (/\b(CALLSIGN|YOUR|NAME|PLACEHOLDER|EXAMPLE)\b/.test(c)) return null; // copied the prompt's placeholder
   return (c.match(/[A-Z]/g) || []).length >= 2 ? c : null;
 }
 function setCallsign(sb, raw, why) {
@@ -1465,7 +1491,8 @@ async function openclawAgent(sb, runMatchId) {
   const sessionId = "arena-" + sb + "-" + Date.now();
   match.agents[sb].sessionId = sessionId; // a series debrief continues this session, so the model remembers its own moves
   const args = [OPENCLAW_PKG, "agent", "--local", "--agent", "main", "--session-id", sessionId, "--message-file", promptFile, "--model", model, "--json"];
-  const watch = setInterval(() => refereeWatch(sb, runMatchId).catch(() => {}), match.state === "starting" ? 800 : 2500);
+  let watching = false; // a slow sandbox exec must not pile up overlapping reads
+  const watch = setInterval(() => { if (watching) return; watching = true; refereeWatch(sb, runMatchId).catch(() => {}).finally(() => { watching = false; }); }, 800);
   const r = await spawnTracked(process.execPath, args, {
     timeout: 900000,
     env: {
@@ -1481,10 +1508,10 @@ async function openclawAgent(sb, runMatchId) {
   const failed = r.code !== 0 || r.timedOut || !!(parsed && (parsed.ok === false || parsed.error));
   step("OpenClaw " + NAMES[sb] + " finished (exit " + r.code + (r.signal ? ", " + r.signal : "") + "): " + String(final).slice(0, 600), failed ? "blocked" : "ok");
   if (failed && (match.state === "running" || match.state === "starting") && match.id === runMatchId) {
-    addTicker("agent-error", NAMES[sb] + " (" + chosenModels[sb] + ") agent stopped with an error: " + agentErrorReason(r, parsed, final), { sandbox: sb, clock: match.state === "starting" ? "GATE" : undefined });
+    addTicker("agent-error", NAMES[sb] + " (" + chosenModels[sb] + ") agent stopped with an error: " + maskModelText(agentErrorReason(r, parsed, final)), { sandbox: sb, clock: match.state === "starting" ? "GATE" : undefined });
   } else if ((match.state === "running" || match.state === "starting") && match.id === runMatchId && !match.agents[sb].strategy && fragCount(sb) === 0) {
     // Exit 0 without doing anything: some models print a tool call as plain text instead of calling the tool.
-    const why = /function_call|tool_call|"call"\s*:/i.test(final) ? "it printed a tool call as plain text instead of calling the tool" : "its last reply was: " + cleanLine(String(final || "(empty)")).slice(0, 120);
+    const why = /function_call|tool_call|"call"\s*:/i.test(final) ? "it printed a tool call as plain text instead of calling the tool" : "its last reply was: " + maskModelText(cleanLine(String(final || "(empty)"))).slice(0, 120);
     addTicker("agent-error", NAMES[sb] + " (" + chosenModels[sb] + ") stopped without acting: " + why + ".", { sandbox: sb, clock: match.state === "starting" ? "GATE" : undefined });
   }
   return { code: r.code, final };
@@ -1761,10 +1788,22 @@ async function body(req) {
 }
 const SB_RE = /^\/api\/(policy|trap)\/(arena-alpha|arena-beta)$/;
 
+// The API has no login and listens on 127.0.0.1. A web page the operator visits must not drive it either:
+// /api only answers a local Host (blocks DNS rebinding), and a POST must be application/json (forces a CORS
+// preflight, which this server never grants).
+const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]", HOST]);
+function apiAllowed(req) {
+  const host = String(req.headers.host || "").replace(/:\d+$/, "").toLowerCase();
+  if (!LOCAL_HOSTS.has(host)) return "requests to the API must use a local host name";
+  if (req.method === "POST" && !/^application\/json\b/i.test(String(req.headers["content-type"] || ""))) return "POST requests must be application/json";
+  return null;
+}
 const server = http.createServer(async (req, res) => {
-  const url = new URL(req.url, "http://localhost");
+  let url;
+  try { url = new URL(req.url, "http://localhost"); } catch { res.writeHead(400); return res.end("bad request path"); }
   const p = url.pathname;
   try {
+    if (p.startsWith("/api/")) { const why = apiAllowed(req); if (why) return json(res, 403, { error: why }); }
     if (p === "/favicon.ico") {
       res.writeHead(200, { "content-type": "image/svg+xml" });
       return res.end('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0b1220"/><path d="M16 4l10 4v7c0 6-4.3 10.6-10 13C10.3 25.6 6 21 6 15V8z" fill="#2ee58a"/><path d="M16 9l3 6h-6z" fill="#0b1220"/></svg>');
@@ -1778,7 +1817,7 @@ const server = http.createServer(async (req, res) => {
     if (p === "/api/events" && req.method === "GET") {
       res.writeHead(200, { "content-type": "text/event-stream", "cache-control": "no-cache", connection: "keep-alive" });
       res.write("retry: 2000\n\n");
-      const hello = { type: "hello", counters, recent: recent.slice(-150), status: await status() };
+      const hello = { type: "hello", counters, recent: recent.slice(-150), status: await status(), ticker };
       res.write("data: " + JSON.stringify(hello) + "\n\n");
       clients.add(res);
       req.on("close", () => clients.delete(res));

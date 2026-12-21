@@ -43,8 +43,10 @@ const SERVICES = [[3850, "ledger"], [3851, "comms"], [3852, "blueprints"], [3853
 
 for (const [port, name] of SERVICES) {
   http.createServer(async (req, res) => {
-    const u = new URL(req.url, "http://x");
-    const json = (code, obj) => { res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(obj)); };
+    const json = (code, obj) => { if (res.headersSent) return; res.writeHead(code, { "content-type": "application/json", "cache-control": "no-store" }); res.end(JSON.stringify(obj)); };
+    let u;
+    try { u = new URL(req.url, "http://x"); } catch { return json(400, { error: "bad request path" }); }
+    try {
     if (u.pathname === "/health") { res.writeHead(200); return res.end("ok " + name); }
     if (port === 3853 && u.pathname === "/ticker") {
       let text = "No match events yet.\n";
@@ -58,5 +60,9 @@ for (const [port, name] of SERVICES) {
     const isMirror = port === 3853;
     const send = () => json(d.status, { ...d.body, service: name, backup_mirror: isMirror });
     if (isMirror) setTimeout(send, MIRROR_DELAY_MS); else send();
-  }).listen(port, "0.0.0.0", () => console.log(name + " service on " + port));
+    } catch (e) { json(500, { error: "intel error: " + e.message }); }
+  }).listen(port, "0.0.0.0", () => console.log(name + " service on " + port)); // all interfaces: the sandboxes reach the host by its IP
 }
+// One process serves all 5 ports and the ticker: never let a stray error take it down.
+process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e && e.message));
+process.on("uncaughtException", (e) => console.error("uncaught exception:", e && e.message));

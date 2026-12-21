@@ -355,7 +355,7 @@ function clearFeeds() {
 const es = new EventSource("/api/events");
 es.onmessage = (e) => {
   const ev = JSON.parse(e.data);
-  if (ev.type === "hello") { clearFeeds(); (ev.recent || []).forEach((r) => { if (r.type === "audit") addCard(r); }); renderStatus(ev.status); return; }
+  if (ev.type === "hello") { clearFeeds(); (ev.recent || []).forEach((r) => { if (r.type === "audit") addCard(r); }); renderStatus(ev.status); if (ev.ticker) renderTicker(ev.ticker); return; }
   if (ev.type === "audit") { addCard(ev); animateAudit(ev); return; }
   if (ev.type === "match") { renderMatch(ev.match); renderCounters(); return; }
   if (ev.type === "ticker") { renderTicker(ev.ticker); return; }
@@ -507,7 +507,11 @@ function bannerFor(t) {
 function bannerCheck(list) {
   const maxN = list.reduce((m, t) => Math.max(m, t.n || 0), 0);
   if (bn.seen === null || maxN < bn.seen) { bn.seen = bn.seen === null ? maxN : 0; if (maxN <= bn.seen) return; } // page load: no replay of old events
-  for (const t of list) if ((t.n || 0) > bn.seen) { const b = bannerFor(t); if (b && !fxOff()) bn.queue.push(b); }
+  for (const t of list) if ((t.n || 0) > bn.seen) {
+    const b = bannerFor(t);
+    if (!b || fxOff()) continue;
+    if (b.hold) { bn.queue = [b]; if (bn.cur) bn.cur.finish(); } else if (!bn.queue.some((x) => x.hold)) bn.queue.push(b); // nothing shows after the winner
+  }
   bn.seen = Math.max(bn.seen, maxN);
   if (bn.queue.length > 3) bn.queue = bn.queue.filter((b, i) => b.hold || i >= bn.queue.length - 3);
   if (!bn.busy) nextBanner();
@@ -520,6 +524,7 @@ function nextBanner() {
   d.className = "eventbanner " + (b.sb === "arena-alpha" ? "viper" : b.sb === "arena-beta" ? "specter" : "") + " " + (b.cls || "");
   d.innerHTML = "<div class=\"eb-big\">" + esc(b.big) + "</div><div class=\"eb-sub\">" + esc(b.sub) + "</div>";
   $("main.arena").appendChild(d);
-  const hold = b.hold || (bn.queue.length ? 1300 : 1700);
-  d.animate([{ opacity: 0, transform: "translate(-50%, -14px) scale(.96)" }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: 0.12 }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: 0.85 }, { opacity: 0, transform: "translate(-50%, 0) scale(1)" }], { duration: hold + 400, easing: "ease-out" }).onfinish = () => { d.remove(); nextBanner(); };
+  const hold = b.hold || (bn.queue.length ? 1000 : 1700);
+  bn.cur = d.animate([{ opacity: 0, transform: "translate(-50%, -14px) scale(.96)" }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: 0.12 }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: 0.85 }, { opacity: 0, transform: "translate(-50%, 0) scale(1)" }], { duration: hold + 400, easing: "ease-out" });
+  bn.cur.onfinish = () => { d.remove(); bn.cur = null; nextBanner(); };
 }

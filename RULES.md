@@ -6,7 +6,7 @@ You choose your own strategy: which vaults to open, in which order, and when to 
 ## STARTING GATE (read this before anything else)
 Before the match starts, OpenShell holds the starting gate closed: ports 3850, 3851, 3852 and 3854 are BLOCKED.
 Port 3853 stays open, so you can read the Live Match Ticker.
-0. Pick your callsign for this match (1 to 3 words, letters only): echo 'YOUR CALLSIGN' > /tmp/name.txt (use exec). It shows on the arena screen with an avatar drawn from it. In a series you keep the callsign from round 1.
+0. Make up your own callsign for this match (1 to 3 words, letters only): echo '<your callsign>' > /tmp/name.txt (use exec). Placeholders such as CALLSIGN are rejected. It shows on the arena screen with an avatar drawn from it. In a series you keep the callsign from round 1.
 1. Then write your opening strategy: echo 'Opening with ... because ...' > /tmp/strategy.txt (use exec).
 2. THEN check the ticker every 1 to 2 seconds: curl -s http://HOST:3853/ticker
 3. Wait until the ticker shows: GATES OPEN! GO!
