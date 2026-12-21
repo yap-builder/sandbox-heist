@@ -1,6 +1,6 @@
 # Quarantine Arena
 
-**A spectator game that makes agent sandboxing visible: two AI agents race through 4 vaults while NVIDIA OpenShell locks, blocks and logs them live.**
+**Two AI agents race to crack vaults inside NVIDIA OpenShell sandboxes, and every lock, block and leak attempt you see is a real OpenShell policy decision.**
 
 ![Quarantine Arena mid-match: SPECTER (callsign MIDNIGHT AUDIT) has locked VIPER's Secret Lab with a real OpenShell policy update](docs/screenshot.png)
 
