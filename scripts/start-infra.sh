@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quarantine Arena: idempotent infra bootstrap.
+# Sandbox Heist: idempotent infra bootstrap.
 # Ensures the rootless Podman socket and the NVIDIA OpenShell v0.1.12 gateway are up,
 # builds the arena sandbox image, and (re)creates arena-alpha and arena-beta.
 # Usage: scripts/start-infra.sh [--fresh]   (--fresh deletes and recreates both sandboxes)

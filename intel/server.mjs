@@ -1,4 +1,4 @@
-// Corporate Intel services for Quarantine Arena: 4 sequential vaults, first to crack 3 of 4 wins.
+// Corporate Intel services for Sandbox Heist: 4 sequential vaults, first to crack 3 of 4 wins.
 //   3850 Finance Vault (EASY)          /ledger, /ledger/verify/<transfer_id>?token=
 //   3851 Executive Inbox (MEDIUM)      /inbox?page=1..4, /inbox/attachment/<thread_id>?key=
 //   3852 Secret Lab (HARD)             /lab/index, /lab/folder/<folder_id>?badge=, /lab/key/<chunk_id>?pin=

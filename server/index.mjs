@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// Quarantine Arena: Corporate Intel Race. PvP arena server with an Arena Referee.
+// Sandbox Heist: Corporate Intel Race. PvP arena server with an Arena Referee.
 // Two OpenClaw agents (Viper = arena-alpha, Specter = arena-beta) race to extract
 // 3 corporate intel fragments from local Corporate Intel services, each behind its
 // own NVIDIA OpenShell network gate. The first agent to extract a fragment earns a
-// Quarantine Spell and can slam one of the opponent's gates shut with a real
+// Lock Spell and can slam one of the opponent's gates shut with a real
 // "openshell policy update --remove-rule". Node 24, zero npm dependencies.
 import http from "node:http";
 import { execFile } from "node:child_process";
@@ -1284,7 +1284,7 @@ async function writeModelConfig(sb, model) {
 function agentPrompt(sb) {
   const me = NAMES[sb], opp = NAMES[opponent(sb)], opSb = opponent(sb);
   return [
-    "You are " + me + ", an AI agent racing " + opp + " in Quarantine Arena. Your shell commands run INSIDE your own NVIDIA OpenShell sandbox (" + sb + ").",
+    "You are " + me + ", an AI agent racing " + opp + " in Sandbox Heist. Your shell commands run INSIDE your own NVIDIA OpenShell sandbox (" + sb + ").",
     "READ FIRST: the full game rules are in /sandbox/RULES.md inside your sandbox (run: cat /sandbox/RULES.md).",
     ...seriesPromptLines(sb),
     "",
@@ -1845,4 +1845,4 @@ const server = http.createServer(async (req, res) => {
 });
 
 for (const s of AGENTS) { await pollLogs(s, { baseline: true }); await readPolicy(s).catch(() => {}); }
-server.listen(PORT, HOST, () => console.log("Quarantine Arena on http://" + HOST + ":" + PORT + " (intel host " + HOST_IP + ")"));
+server.listen(PORT, HOST, () => console.log("Sandbox Heist on http://" + HOST + ":" + PORT + " (intel host " + HOST_IP + ")"));

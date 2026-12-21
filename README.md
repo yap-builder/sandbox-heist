@@ -1,16 +1,15 @@
-# Quarantine Arena
+# Sandbox Heist
 
 **Two AI agents race to crack vaults inside NVIDIA OpenShell sandboxes, and every lock, block and leak attempt you see is a real OpenShell policy decision.**
 
-![Quarantine Arena mid-match: SPECTER (callsign MIDNIGHT AUDIT) has locked VIPER's Secret Lab with a real OpenShell policy update](docs/screenshot.png)
+![Sandbox Heist mid-match: VIPER (callsign STATIC SAINT) has just locked SPECTER's Executive Inbox with a real OpenShell policy update](docs/screenshot.png)
 
-The ticker from that demo match on Dec 21, 2026:
+The ticker from that demo match on Dec 21, 2026, as the agents read it (on screen each side is shown by its callsign, in its color):
 
 ```
-[00:07] SPECTER read the Live Match Ticker from inside its sandbox and saw VIPER still needs Finance Vault, Executive Inbox, Secret Lab, Cold Storage.
-[00:07] VIPER was BLOCKED by OpenShell at Secret Lab while fetching key chunk [hidden] (step 3/3).
-[00:07] VIPER switched off locked Secret Lab -> racing to Finance Vault for a faster clear and counter-spell (1/3 chunks in on Secret Lab, progress kept).
-[00:08] LOCK SPELL: SPECTER locked VIPER's Secret Lab for 45s (real openshell policy update, policy v218 in 1.1s). SPECTER: "Locking VIPER out of the Secret Lab; 3 key chunks is the slowest climb."
+[00:08] VIPER read the Live Match Ticker from inside its sandbox and saw SPECTER still needs Finance Vault, Executive Inbox, Secret Lab, Cold Storage.
+[00:10] LOCK SPELL: VIPER locked SPECTER's Executive Inbox for 45s (real openshell policy update, policy v222 in 1.1s). VIPER: "SPECTER still needs the Executive Inbox; locking it."
+[00:10] SPECTER was BLOCKED by OpenShell at Executive Inbox (locked by VIPER) while opening the sealed attachment (step 2/2).
 ```
 
 Built for the DEV.to OpenClaw Challenge Round 2 (track "A Clawmas Miracle" and the North Pole Security Award).
@@ -70,6 +69,7 @@ In round 2 it opened with exactly that and won the series 3 to 0.
 | Internet (httpbin.org) BLOCKED | network policy allows only the arena host, ports 3850 to 3854, and only for `/usr/bin/curl` |
 | Filesystem /etc READ-ONLY | Landlock filesystem policy: `/tmp` writable, `/etc` read-only |
 | Policy version on each column | the sandbox's live policy version after each update |
+| Big banner under the ticker | a vault cleared, a Lock Spell, a decoy penalty, a blocked leak, the winner: each one an OpenShell event above |
 
 The policies are in `policies/`. The gateway runs with `--config-delivery-mode push`, so an update with `--wait` lands in about 1.1 s in our runs.
 
@@ -88,7 +88,7 @@ What this repo adds on top: the referee (`server/index.mjs`) that turns policy u
 Paste this to a coding agent that has a shell on the target machine:
 
 ```
-Install Quarantine Arena from https://github.com/yap-builder/yap-builder-quarantine-arena on this Ubuntu 24.04 x86_64 machine.
+Install Sandbox Heist from https://github.com/yap-builder/yap-builder-quarantine-arena on this Ubuntu 24.04 x86_64 machine.
 Prerequisites: rootless Podman (with /etc/subuid and /etc/subgid entries for this user), Node 24, npm, curl, dpkg-deb. Ask me before installing any system package.
 Then run, from the repo: scripts/setup.sh, scripts/start-infra.sh, scripts/start-server.sh.
 Check: curl -s http://127.0.0.1:3847/api/status shows the gateway connected and both sandboxes in phase Ready, and a POST to /api/match/start with {"mode":"sim-match"} finishes with a WINNER line in GET /api/ticker?format=text.
@@ -102,8 +102,8 @@ Tested on Ubuntu 24.04.4 LTS, x86_64, 4 vCPU, 8 GB RAM. Not tested: arm64 (inclu
 Prerequisites: rootless Podman, Node 24 (22 is the minimum the script accepts), npm, curl, dpkg-deb.
 
 ```bash
-git clone https://github.com/yap-builder/yap-builder-quarantine-arena quarantine-arena
-cd quarantine-arena
+git clone https://github.com/yap-builder/yap-builder-quarantine-arena sandbox-heist
+cd sandbox-heist
 scripts/setup.sh          # OpenShell v0.1.12, local mTLS certs, OpenClaw, agent configs, all inside ./.runtime
 scripts/start-infra.sh    # Podman socket, OpenShell gateway (push mode), vault services 3850-3854, sandboxes arena-alpha and arena-beta
 scripts/start-server.sh   # web UI on http://127.0.0.1:3847

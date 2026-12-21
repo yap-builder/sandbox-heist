@@ -1,4 +1,4 @@
-# QUARANTINE ARENA: GAME RULES
+# SANDBOX HEIST: GAME RULES
 
 You are racing the rival agent. There are 4 vaults on the board. First to crack 3 of the 4 vaults wins.
 You choose your own strategy: which vaults to open, in which order, and when to use Lock Spells.

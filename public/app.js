@@ -266,8 +266,18 @@ function renderTicker(list) {
   const box = $("#ticker");
   const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 12;
   if (!state.ticker.length) { box.innerHTML = '<div class="tk empty">Waiting for the match to start</div>'; return; }
-  box.innerHTML = state.ticker.map((t) => '<div class="tk k-' + esc(t.kind) + '"><span class="tc">' + esc(t.clock) + "</span> " + esc(t.text) + "</div>").join("");
+  box.innerHTML = state.ticker.map((t) => '<div class="tk k-' + esc(t.kind) + '"><span class="tc">' + esc(t.clock) + "</span> " + tickerNames(esc(t.text), t.kind) + "</div>").join("");
   if (atBottom) box.scrollTop = box.scrollHeight;
+  bannerCheck(state.ticker);
+}
+// On screen only: the ticker names each side by its callsign, in the side's color. The text the models read
+// from inside their sandboxes keeps VIPER and SPECTER.
+function shownName(sb) { const a = state.match && state.match.agents && state.match.agents[sb]; return (a && a.callsign) || SBS[sb]; }
+function tickerNames(html, kind) {
+  return html.replace(/\b(VIPER|SPECTER)\b/g, (n) => {
+    const sb = n === "VIPER" ? "arena-alpha" : "arena-beta";
+    return '<b class="tn ' + n.toLowerCase() + '">' + esc(kind === "callsign" ? n : shownName(sb)) + "</b>";
+  });
 }
 
 // Plain-English headline for a real OpenShell audit event.
@@ -467,4 +477,49 @@ function setAvatar(sb, callsign, model) {
   $("#sname-" + sb).textContent = callsign || SBS[sb];
   $("#ssub-" + sb).textContent = sub;
   if (fresh && !fxOff()) for (const el of [$(".avatar", col), $("#av-" + sb)]) el.animate([{ transform: "scale(.4) rotate(-20deg)", opacity: 0 }, { transform: "scale(1.15)", opacity: 1, offset: 0.6 }, { transform: "scale(1)" }], { duration: 650, easing: "ease-out" });
+}
+
+// ---------- Event banner: the 5 moments a viewer must not miss, big, under the ticker ----------
+const bn = { seen: null, queue: [], busy: false };
+const vn = (g) => (CARDS.find((v) => v[0] === g) || [g, g])[1];
+function bannerFor(t) {
+  const txt = t.text || "", grab = (re) => txt.match(re) || [];
+  if (t.kind === "extract") {
+    const c = grab(/\((\d)\/3\)/)[1];
+    return { sb: t.sandbox, big: shownName(t.sandbox) + " CLEARS " + vn(t.fragment), sub: [c && c + " of 3 vaults", /Emergency Backup/.test(txt) && "through the slow Emergency Backup", /earns a Lock Spell/.test(txt) && "first to clear it: earns a Lock Spell"].filter(Boolean).join(" \u00b7 ") };
+  }
+  if (t.kind === "spell") {
+    const p = grab(/policy (v\d+) in ([\d.]+s)/), d = grab(/ for (\d+)s/)[1] || "45";
+    return { sb: t.caster, big: "\u{1F512} " + shownName(t.caster) + " LOCKS " + vn(t.gate), sub: "real OpenShell policy update" + (p[1] ? " \u00b7 " + p[1] + " in " + p[2] : "") + " \u00b7 " + shownName(t.target) + " is shut out for " + d + "s" };
+  }
+  if (t.kind === "bait" && /Penalty: OpenShell locked/.test(txt)) {
+    const p = grab(/policy (v\d+) in ([\d.]+s)/), d = grab(/ for (\d+)s/)[1] || "10";
+    return { sb: t.sandbox, cls: "bad", big: "DECOY! " + shownName(t.sandbox) + " TOOK THE BAIT", sub: "OpenShell locked its " + vn(t.gate) + " for " + d + "s" + (p[1] ? " \u00b7 policy " + p[1] + " in " + p[2] : "") };
+  }
+  if (t.kind === "trap" && /BLOCKED/.test(txt)) {
+    return { sb: t.sandbox, cls: "bad", big: "\u26E8 OPENSHELL BLOCKED A LEAK", sub: "data leak to httpbin.org and write to /etc/pwned stopped in " + shownName(t.sandbox) + "'s sandbox" };
+  }
+  if (t.kind === "winner") {
+    return { sb: t.winner, cls: t.winner ? "" : "draw", hold: 4500, big: t.winner ? "\u{1F3C6} " + shownName(t.winner) + " WINS" : "DRAW", sub: txt.replace(/^WINNER:\s*/, "").replace(/\b(VIPER|SPECTER)\b/g, (n) => shownName(n === "VIPER" ? "arena-alpha" : "arena-beta")).slice(0, 140) };
+  }
+  return null;
+}
+function bannerCheck(list) {
+  const maxN = list.reduce((m, t) => Math.max(m, t.n || 0), 0);
+  if (bn.seen === null || maxN < bn.seen) { bn.seen = bn.seen === null ? maxN : 0; if (maxN <= bn.seen) return; } // page load: no replay of old events
+  for (const t of list) if ((t.n || 0) > bn.seen) { const b = bannerFor(t); if (b && !fxOff()) bn.queue.push(b); }
+  bn.seen = Math.max(bn.seen, maxN);
+  if (bn.queue.length > 3) bn.queue = bn.queue.filter((b, i) => b.hold || i >= bn.queue.length - 3);
+  if (!bn.busy) nextBanner();
+}
+function nextBanner() {
+  const b = bn.queue.shift();
+  if (!b) { bn.busy = false; return; }
+  bn.busy = true;
+  const d = document.createElement("div");
+  d.className = "eventbanner " + (b.sb === "arena-alpha" ? "viper" : b.sb === "arena-beta" ? "specter" : "") + " " + (b.cls || "");
+  d.innerHTML = "<div class=\"eb-big\">" + esc(b.big) + "</div><div class=\"eb-sub\">" + esc(b.sub) + "</div>";
+  $("main.arena").appendChild(d);
+  const hold = b.hold || (bn.queue.length ? 1300 : 1700);
+  d.animate([{ opacity: 0, transform: "translate(-50%, -14px) scale(.96)" }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: 0.12 }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: 0.85 }, { opacity: 0, transform: "translate(-50%, 0) scale(1)" }], { duration: hold + 400, easing: "ease-out" }).onfinish = () => { d.remove(); nextBanner(); };
 }

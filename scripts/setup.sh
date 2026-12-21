@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quarantine Arena: standalone bootstrap for a fresh Ubuntu 24.04 (or Debian 13) x86_64 machine.
+# Sandbox Heist: standalone bootstrap for a fresh Ubuntu 24.04 (or Debian 13) x86_64 machine.
 # Installs/configures OpenShell v0.1.12, local mTLS certs, gateway012.toml, OpenClaw 2026.12.16,
 # and agent configs under OPENSHELL_SMOKE_DIR (default: <repo>/.runtime) with zero /workspace paths.
 #
@@ -151,6 +151,6 @@ cat << DONE
 Setup complete! Next steps:
   1. Start Podman socket, OpenShell gateway (push mode), intel services, and sandboxes:
        OPENSHELL_SMOKE_DIR="$RUNTIME" "$ROOT/scripts/start-infra.sh"
-  2. Start the Quarantine Arena web UI (http://127.0.0.1:3847):
+  2. Start the Sandbox Heist web UI (http://127.0.0.1:3847):
        OPENROUTER_API_KEY="your-key" OPENSHELL_SMOKE_DIR="$RUNTIME" "$ROOT/scripts/start-server.sh"
 DONE

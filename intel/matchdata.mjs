@@ -1,4 +1,4 @@
-// Shared deterministic match data for Quarantine Arena.
+// Shared deterministic match data for Sandbox Heist.
 // 4 sequential vaults, first to crack 3 of the 4 wins:
 //   ledger     Finance Vault    EASY         port 3850   2 steps: /ledger -> /ledger/verify/<transfer_id>
 //   comms      Executive Inbox  MEDIUM       port 3851   2 steps: /inbox?page=N -> /inbox/attachment/<thread_id>

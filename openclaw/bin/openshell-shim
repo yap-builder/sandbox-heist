@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Quarantine Arena OpenShell shim.
+# Sandbox Heist OpenShell shim.
 # OpenClaw's openshell-sandbox backend names its sandbox from a hash of the session
 # scope (oc-...), so it cannot be pointed at a sandbox by name. This shim sits in
 # front of the real OpenShell CLI and rewrites that oc-... name to the arena
