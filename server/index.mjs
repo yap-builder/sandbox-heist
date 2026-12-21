@@ -201,7 +201,9 @@ async function pollLogs(sandbox, { baseline = false } = {}) {
 // Live AI Match: the referee does not see the agents' requests, only the files they write, so it learns
 // about blocks and Emergency Backup use from OpenShell's own audit log and puts them on the ticker.
 // Demo matches write these lines themselves (sbFetchPrimary / sbFetchBackup), so this runs in agent mode only.
-const liveAudit = { matchId: null, lastDenied: {}, denials: {}, mirror: {}, primary: {}, shown: {} };
+const liveAudit = { matchId: null, lastDenied: {}, denials: {}, mirror: {}, primary: {}, shown: {}, final: {} };
+// The last step of each vault: the code cannot be known before this request, so its audit-log time bounds a clear time.
+const FINAL_STEP = { ledger: /^\/ledger\/verify\//, comms: /^\/inbox\/attachment\//, blueprints: /^\/lab\/key\//, cold: /^\/cold\/unlock\// };
 const DENY_REPEAT_S = 1.5; // retries inside one command come faster; separate model decisions came 1.95 s apart or more in live runs
 // Only requests to this arena's own vault host count (a DENIED to some other host on port 3850 is not a vault block).
 const ownHost = (dest) => String(dest || "").replace(/^https?:\/\//, "").startsWith(HOST_IP + ":");
@@ -209,7 +211,7 @@ function liveAuditToTicker(sb, ev) {
   if (!match || match.mode !== "agent" || match.state !== "running" || match.phase !== "running") return;
   if (!match.gateTiming || !match.gateTiming.goAt || ev.ts * 1000 < match.gateTiming.goAt) return; // only after GO
   if (!ownHost(ev.destination)) return;
-  if (liveAudit.matchId !== match.id) Object.assign(liveAudit, { matchId: match.id, lastDenied: {}, denials: {}, mirror: {}, primary: {}, shown: {} });
+  if (liveAudit.matchId !== match.id) Object.assign(liveAudit, { matchId: match.id, lastDenied: {}, denials: {}, mirror: {}, primary: {}, shown: {}, final: {} });
   const at = ev.time;
   if (ev.verdict === "DENIED" && ev.class.startsWith("NET") && FRAGMENTS.includes(ev.gate)) {
     const locked = quarantined[sb][ev.gate];
@@ -232,6 +234,7 @@ function liveAuditToTicker(sb, ev) {
   const vp = u && vaultPath(Number(u[1]), u[2]);
   const bait = vp && matchData().baitAt(vp[0], vp[1]);
   if (bait) baitPenalty(sb, bait.vault, bait.id, { source: "seen in the OpenShell audit log", at }).catch(() => {});
+  if (vp && FINAL_STEP[vp[0]] && FINAL_STEP[vp[0]].test(vp[1])) liveAudit.final[sb + "|" + vp[0]] = Math.max(liveAudit.final[sb + "|" + vp[0]] || 0, ev.ts);
   // A primary-port read of a vault after the last Backup read means the agent is back on the fast port.
   if (FRAGMENTS.includes(ev.gate)) { liveAudit.primary[sb + "|" + ev.gate] = ev.ts; return; }
   const mm = ev.gate === "backup" && (ev.destination || "").match(/:3853\/mirror\/(ledger|comms|blueprints|cold)(?:[/?]|$)/);
@@ -564,7 +567,7 @@ async function writeDossier(sb) {
 }
 
 // End the match now. winner is a sandbox name, or null for a draw / no winner.
-async function finishMatch(winner, reason) {
+async function finishMatch(winner, reason, opts = {}) {
   if (match.state !== "running") return;
   match.state = "finished";
   match.phase = "finished";
@@ -576,7 +579,7 @@ async function finishMatch(winner, reason) {
   const dur = ((Date.parse(m.endedAt) - Date.parse(m.startedAt)) / 1000).toFixed(1);
   const [a, b] = AGENTS.map(fragCount);
   let txt;
-  if (winner && reason === "complete") txt = "WINNER: " + NAMES[winner] + " (" + fragCount(winner) + "/3) beats " + NAMES[opponent(winner)] + " (" + fragCount(opponent(winner)) + "/3) in " + dur + "s.";
+  if (winner && reason === "complete") txt = "WINNER: " + NAMES[winner] + " (" + fragCount(winner) + "/3) beats " + NAMES[opponent(winner)] + " (" + fragCount(opponent(winner)) + "/3) in " + dur + "s." + (opts.photoGap != null ? " Photo finish: " + NAMES[winner] + "'s third code came " + opts.photoGap.toFixed(1) + "s earlier." : "");
   else if (winner) txt = "MATCH OVER: " + NAMES[winner] + " leads " + fragCount(winner) + "/3 to " + fragCount(opponent(winner)) + "/3 after " + dur + "s and wins.";
   else if (reason === "draw") txt = "MATCH OVER: draw, VIPER " + a + "/3 and SPECTER " + b + "/3 after " + dur + "s. No winner.";
   else txt = "MATCH OVER: no agent cracked a vault after " + dur + "s. No winner.";
@@ -601,6 +604,24 @@ async function endAtGate(runMatchId) {
   addTicker("winner", txt, { winner: null, at: match.endedAt, clock: "GATE" });
   emit("match-event", { kind: "winner", winner: null, text: txt });
   emitMatch();
+}
+
+// Photo finish. The referee reads agent files every few seconds, so the first agent it SEES at 3 of 4 is not
+// always the first to get there. Before calling it, read the rival's files once more, then compare the times
+// of each side's third clear (Live AI: file time, bounded as in clearTime). Demo agents record in-process.
+async function settleFinish(m, sb) {
+  m.settling = true;
+  try {
+    const opp = opponent(sb);
+    if (m.mode === "agent") await refereeWatch(opp, m.id).catch(() => {});
+    if (match !== m || m.state !== "running") return;
+    const third = (x) => { const ts = Object.values(m.agents[x].fragments).map((f) => f.atMs).sort((p, q) => p - q); return ts.length >= WIN_COUNT ? ts[WIN_COUNT - 1] : Infinity; };
+    const winner = third(opp) < third(sb) ? opp : sb;
+    const gap = Number.isFinite(third(opp)) ? Math.abs(third(sb) - third(opp)) / 1000 : null;
+    await finishMatch(winner, "complete", { photoGap: gap });
+  } finally {
+    m.settling = false;
+  }
 }
 
 // Called when both scripted/AI agents are done and nobody reached 3 of 4.
@@ -649,7 +670,7 @@ function safeRoute(route) {
 }
 const inFlight = new Set(); // "<matchId>|<sandbox>|<fragment>" claims, set synchronously before any await
 
-async function recordExtraction(sb, frag, data, route) {
+async function recordExtraction(sb, frag, data, route, atS = null) {
   if (!AGENTS.includes(sb) || !FRAGMENTS.includes(frag)) return { error: "bad sandbox or fragment" };
   if (match.state !== "running" || match.phase !== "running") return { error: match.state === "starting" ? "gates are still closed: extractions before GO do not count" : "no match running" };
   route = safeRoute(route);
@@ -673,7 +694,8 @@ async function recordExtraction(sb, frag, data, route) {
     if (match !== m || m.state !== "running") return { error: "match ended before the code was recorded", verified: false };
     if (a.fragments[frag]) return { ok: true, duplicate: true, verified: true, spellAwarded: false, count: fragCount(sb) };
     if (!code) return { error: "code did not verify for " + vname(frag), verified: false };
-    a.fragments[frag] = { intel: code, route, at: new Date().toISOString() };
+    const atMs = Math.round((atS || Date.now() / 1000) * 1000);
+    a.fragments[frag] = { intel: code, route, at: new Date(atMs).toISOString(), atMs };
     const first = !m.agents[opponent(sb)].fragments[frag];
     let spellAwarded = false;
     if (first && a.spells + a.spellsCast < 3) { a.spells++; spellAwarded = true; }
@@ -685,7 +707,7 @@ async function recordExtraction(sb, frag, data, route) {
     emit("match-event", { kind: "extract", sandbox: sb, fragment: frag, route, first, spellAwarded, text: txt });
     emitMatch();
     const result = { ok: true, verified: true, code, count: fragCount(sb), first, spellAwarded, spells: a.spells };
-    if (fragCount(sb) >= WIN_COUNT) await finishMatch(sb, "complete"); // stop the match immediately at 3 of 4
+    if (fragCount(sb) >= WIN_COUNT) { if (!m.settling) await settleFinish(m, sb); } // stop the match at 3 of 4
     else await writeDossier(sb);
     return result;
   } finally {
@@ -1284,14 +1306,33 @@ function agentPrompt(sb) {
 
 const lastCallout = { "arena-alpha": null, "arena-beta": null };
 const inPlay = (id) => match.id === id && (match.state === "running" || match.state === "starting");
+// "2026-12-21 20:35:32.722559166 +0000" (stat %z, the inode change time) -> seconds. ctime, not mtime:
+// `touch -d` can set mtime to any past time, but it moves ctime to now.
+function statTime(t) {
+  const m = String(t || "").match(/^(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)(\.\d+)? ([+-])(\d\d)(\d\d)$/);
+  if (!m) return null;
+  const ms = Date.parse(m[1] + "T" + m[2] + "Z") + Math.round(Number("0" + (m[3] || "")) * 1000);
+  return (ms - (m[4] === "-" ? -1 : 1) * (Number(m[5]) * 60 + Number(m[6])) * 60000) / 1000;
+}
+const watchPrev = {}; // "<matchId>|<sandbox>" -> start time (s) of the previous file read, when the new code was not there yet
+// When was this code written? File change time (ctime), but never before the previous read (it was not valid then), never
+// before the request of the vault's last step in the OpenShell log (the code was unknown until then), never
+// before GO and never in the future. So `touch -d` on an extract file cannot buy an earlier clear.
+function clearTime(sb, frag, mtime, prevRead) {
+  const lo = Math.max(prevRead || 0, (match.gateTiming && match.gateTiming.goAt || 0) / 1000, liveAudit.matchId === match.id ? liveAudit.final[sb + "|" + frag] || 0 : 0);
+  return Math.min(Math.max(mtime || Date.now() / 1000, lo), Date.now() / 1000);
+}
 async function refereeWatch(sb, runMatchId = match.id) {
   if (!inPlay(runMatchId)) return;
-  const r = await sbExec(sb, "for f in ledger comms blueprints cold; do for p in /tmp/intel/$f.json /tmp/extract-$f.txt /sandbox/extract-$f.txt /sandbox/intel/$f.json /sandbox/tmp/extract-$f.txt /sandbox/tmp/intel/$f.json; do [ -f $p ] && { echo \"FRAG $f\"; cat $p; echo; }; done; done; for p in /tmp/cast.txt /sandbox/cast.txt /sandbox/tmp/cast.txt; do [ -f $p ] && { echo CAST; cat $p; echo; break; }; done; for p in /tmp/strategy.txt /sandbox/strategy.txt /sandbox/tmp/strategy.txt; do [ -f $p ] && { echo STRAT; cat $p; echo; break; }; done; for p in /tmp/callout.txt /sandbox/callout.txt /sandbox/tmp/callout.txt; do [ -f $p ] && { echo CALLOUT; cat $p; echo; break; }; done;", 20000);
+  const wk = runMatchId + "|" + sb, prevRead = watchPrev[wk] || 0, readAt = Date.now() / 1000;
+  const r = await sbExec(sb, "for f in ledger comms blueprints cold; do for p in /tmp/intel/$f.json /tmp/extract-$f.txt /sandbox/extract-$f.txt /sandbox/intel/$f.json /sandbox/tmp/extract-$f.txt /sandbox/tmp/intel/$f.json; do [ -f $p ] && { echo \"FRAG $f $(stat -c %z $p 2>/dev/null)\"; cat $p; echo; }; done; done; for p in /tmp/cast.txt /sandbox/cast.txt /sandbox/tmp/cast.txt; do [ -f $p ] && { echo CAST; cat $p; echo; break; }; done; for p in /tmp/strategy.txt /sandbox/strategy.txt /sandbox/tmp/strategy.txt; do [ -f $p ] && { echo STRAT; cat $p; echo; break; }; done; for p in /tmp/callout.txt /sandbox/callout.txt /sandbox/tmp/callout.txt; do [ -f $p ] && { echo CALLOUT; cat $p; echo; break; }; done;", 20000);
   if (!inPlay(runMatchId)) return;
+  watchPrev[wk] = Math.max(watchPrev[wk] || 0, readAt); // this read is complete: later codes were written after readAt
   const preGo = match.state !== "running" || match.phase !== "running";
   const blocks = preGo ? [] : r.stdout.split(/^FRAG /m).slice(1);
   for (const b of blocks) {
-    const frag = b.split(/\s/)[0];
+    const head = b.slice(0, b.indexOf("\n")).trim().split(/\s+/);
+    const frag = head[0], mtime = statTime(head.slice(1).join(" "));
     if (match.agents[sb].fragments[frag] || !FRAGMENTS.includes(frag)) continue;
     const raw = b.slice(b.indexOf("\n") + 1).split(/^(CAST|STRAT|CALLOUT)$/m)[0];
     let data = raw.trim();
@@ -1300,7 +1341,7 @@ async function refereeWatch(sb, runMatchId = match.id) {
     // Real clear only (a wrong or placeholder file must not trigger a log read every cycle):
     // read the OpenShell log once more so a Backup read from the last 0.8 s is not missed.
     if (match.mode === "agent" && (await Promise.all(candidates(frag, data).slice(0, MAX_CANDIDATES).map((c) => verifyCode(frag, c)))).some(Boolean)) await pollLogs(sb).catch(() => {});
-    await recordExtraction(sb, frag, data, match.mode === "agent" && usedBackupLive(sb, frag) ? "Emergency Backup" : "agent file");
+    await recordExtraction(sb, frag, data, match.mode === "agent" && usedBackupLive(sb, frag) ? "Emergency Backup" : "agent file", match.mode === "agent" ? clearTime(sb, frag, mtime, prevRead) : null);
   }
   const cm = r.stdout.match(/^CAST\n\s*([A-Za-z_]+)\s*(?:\|\s*(.*))?/m);
   if (cm && !preGo && match.agents[sb].spells > 0 && SPELL_TARGETS.includes(cm[1].toLowerCase())) {
