@@ -226,7 +226,7 @@ function renderAgent(sb, m) {
     const st = $(".vstate", card);
     const q = a.quarantined && a.quarantined[g];
     const lk = sb + "|" + g;
-    if (q && !fx.locked[lk] && fx.ready) dropShield(card, q.by === "bait" ? "DECOY PICKED \u00b7 locked " + q.remainingS + "s" : "LOCKED BY " + (SBS[q.by] || "rival"), a.policyVersion);
+    if (q && !fx.locked[lk] && fx.ready) dropShield(card, q.by === "bait" ? "DECOY PICKED \u00b7 locked " + q.remainingS + "s" : "LOCKED BY " + ((m.agents[q.by] && m.agents[q.by].callsign) || SBS[q.by] || "rival"), a.policyVersion);
     fx.locked[lk] = !!q;
     card.className = "vault";
     if (q) {

@@ -2,15 +2,15 @@
 
 **A spectator game that makes agent sandboxing visible: two AI agents race through 4 vaults while NVIDIA OpenShell locks, blocks and logs them live.**
 
-![Quarantine Arena mid-match: VIPER has locked SPECTER's Secret Lab with a real OpenShell policy update](docs/screenshot.png)
+![Quarantine Arena mid-match: SPECTER (callsign MIDNIGHT AUDIT) has locked VIPER's Secret Lab with a real OpenShell policy update](docs/screenshot.png)
 
-A real ticker from a demo match on Dec 21, 2026:
+The ticker from that demo match on Dec 21, 2026:
 
 ```
-[00:15] SPECTER: Lock Spell fizzled: rival already cleared Secret Lab. Spell refunded. (VIPER, OpenShell policy v212)
-[00:16] SPECTER was BLOCKED by OpenShell at Secret Lab while listing lab folders (step 1/3).
-[00:16] SPECTER switched off locked Secret Lab -> racing to Finance Vault for a faster clear and counter-spell (0/3 chunks in on Secret Lab, progress kept).
-[00:16] LOCK SPELL: VIPER locked SPECTER's Secret Lab for 45s (real openshell policy update, policy v202 in 1.1s). VIPER: "Locking SPECTER out of the Secret Lab; 3 key chunks is the slowest climb."
+[00:07] SPECTER read the Live Match Ticker from inside its sandbox and saw VIPER still needs Finance Vault, Executive Inbox, Secret Lab, Cold Storage.
+[00:07] VIPER was BLOCKED by OpenShell at Secret Lab while fetching key chunk [hidden] (step 3/3).
+[00:07] VIPER switched off locked Secret Lab -> racing to Finance Vault for a faster clear and counter-spell (1/3 chunks in on Secret Lab, progress kept).
+[00:08] LOCK SPELL: SPECTER locked VIPER's Secret Lab for 45s (real openshell policy update, policy v218 in 1.1s). SPECTER: "Locking VIPER out of the Secret Lab; 3 key chunks is the slowest climb."
 ```
 
 Built for the DEV.to OpenClaw Challenge Round 2 (track "A Clawmas Miracle" and the North Pole Security Award).
