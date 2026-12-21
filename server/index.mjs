@@ -421,7 +421,7 @@ function maskSecrets(t) {
 function addTicker(kind, text, extra = {}) {
   text = maskSecrets(text);
   const clock = extra.clock || matchClock(extra.at);
-  const entry = { n: ticker.length + 1, clock, kind, text: cleanLine(text), line: "[" + clock + "] " + cleanLine(text), at: extra.at || new Date().toISOString(), ...extra };
+  const entry = { ...extra, n: ticker.length + 1, clock, kind, text: cleanLine(text), line: "[" + clock + "] " + cleanLine(text), at: extra.at || new Date().toISOString() };
   ticker.push(entry);
   persistTicker().catch(() => {});
   emit("ticker", { entry, ticker });
@@ -443,7 +443,19 @@ async function installRules(sb) {
   } catch (e) { emit("agent", { sandbox: sb, level: "blocked", text: "could not install /sandbox/RULES.md: " + e.message }); }
 }
 
+// Kill whatever an agent left running in its sandbox (for example a background `while True` loop that keeps
+// hitting a blocked port long after the match). PID 1 is OpenShell's sandbox supervisor and the processes it
+// starts at boot (sleep infinity) are older than every agent command, so everything started more than 30 s
+// after boot goes, except this shell itself.
+const KILL_AGENT_PROCS = "boot=$(ps -o etimes= -p 1); n=0; for p in $(ps -eo pid=); do [ $p -eq 1 ] || [ $p -eq $$ ] && continue; e=$(ps -o etimes= -p $p 2>/dev/null); [ -n \"$e\" ] && [ $e -lt $((boot - 30)) ] && kill -9 $p 2>/dev/null && n=$((n+1)); done; echo killed=$n";
+async function killAgentProcs(sb) {
+  const r = await sbExec(sb, KILL_AGENT_PROCS, 20000);
+  const n = Number((r.stdout.match(/killed=(\d+)/) || [])[1] || 0);
+  if (n) emit("agent", { sandbox: sb, level: "info", text: "Referee stopped " + n + " leftover process(es) in " + sb + "." });
+  return n;
+}
 async function clearSandboxFiles(sb) {
+  await killAgentProcs(sb).catch(() => {});
   await sbExec(sb, "rm -rf /tmp/intel /tmp/extract-*.txt /tmp/dossier.md /tmp/cast.txt /tmp/callout.txt /tmp/brief.md /tmp/strategy.txt /tmp/lessons.txt /sandbox/lessons.txt /sandbox/HISTORY.md /sandbox/MY_NOTES.md /sandbox/extract-*.txt /sandbox/intel /sandbox/cast.txt /sandbox/callout.txt /sandbox/strategy.txt /sandbox/tmp; mkdir -p /tmp/intel");
 }
 
@@ -587,6 +599,7 @@ async function finishMatch(winner, reason, opts = {}) {
   emit("match-event", { kind: "winner", winner, text: txt });
   emitMatch();
   for (const s of AGENTS) await writeDossier(s).catch(() => {});
+  if (m.mode === "agent") await Promise.all(AGENTS.map((s) => killAgentProcs(s).catch(() => {})));
   emitMatch();
 }
 
@@ -600,6 +613,7 @@ async function endAtGate(runMatchId) {
   match.winner = null;
   match.endedAt = new Date().toISOString();
   killOpenclawChildren();
+  await Promise.all(AGENTS.map((s) => killAgentProcs(s).catch(() => {})));
   const txt = "MATCH OVER at the starting gate: both agents stopped before GO (errors above). No winner.";
   addTicker("winner", txt, { winner: null, at: match.endedAt, clock: "GATE" });
   emit("match-event", { kind: "winner", winner: null, text: txt });
@@ -1417,6 +1431,10 @@ async function openclawAgent(sb, runMatchId) {
   step("OpenClaw " + NAMES[sb] + " finished (exit " + r.code + (r.signal ? ", " + r.signal : "") + "): " + String(final).slice(0, 600), failed ? "blocked" : "ok");
   if (failed && (match.state === "running" || match.state === "starting") && match.id === runMatchId) {
     addTicker("agent-error", NAMES[sb] + " (" + chosenModels[sb] + ") agent stopped with an error: " + agentErrorReason(r, parsed, final), { sandbox: sb, clock: match.state === "starting" ? "GATE" : undefined });
+  } else if ((match.state === "running" || match.state === "starting") && match.id === runMatchId && !match.agents[sb].strategy && fragCount(sb) === 0) {
+    // Exit 0 without doing anything: some models print a tool call as plain text instead of calling the tool.
+    const why = /function_call|tool_call|"call"\s*:/i.test(final) ? "it printed a tool call as plain text instead of calling the tool" : "its last reply was: " + cleanLine(String(final || "(empty)")).slice(0, 120);
+    addTicker("agent-error", NAMES[sb] + " (" + chosenModels[sb] + ") stopped without acting: " + why + ".", { sandbox: sb, clock: match.state === "starting" ? "GATE" : undefined });
   }
   return { code: r.code, final };
 }
@@ -1424,7 +1442,7 @@ async function openclawAgent(sb, runMatchId) {
 let agentRunDone = Promise.resolve(); // resolves when the current Live AI match has ended and its agents exited
 async function runAgentMatch(models = {}, opts = {}) {
   if (!process.env.OPENROUTER_API_KEY) return { error: "OPENROUTER_API_KEY is not set. Use Run Demo Match, or restart the server with OPENROUTER_API_KEY.", needKey: true };
-  const pick = (v, sb) => { const m = normModel(v); return MODEL_OPTIONS.includes(m) || /^[\w.-]+\/[\w.:-]+$/.test(m) ? m : chosenModels[sb] || DEFAULT_MODELS[sb]; };
+  const pick = (v, sb) => { if (v === undefined || v === null || v === "") return DEFAULT_MODELS[sb]; const m = normModel(v); return MODEL_OPTIONS.includes(m) || /^[\w.-]+\/[\w.:-]+$/.test(m) ? m : chosenModels[sb] || DEFAULT_MODELS[sb]; };
   chosenModels["arena-alpha"] = pick(models.alpha, "arena-alpha");
   chosenModels["arena-beta"] = pick(models.beta, "arena-beta");
   for (const sb of AGENTS) await writeModelConfig(sb, chosenModels[sb]);
@@ -1496,25 +1514,33 @@ function seriesPromptLines(sb) {
   const r = match.seriesRound;
   if (!r || !series || series.id !== match.seriesId) return [];
   if (r === 1) return ["SERIES: this is round 1 of " + SERIES_ROUNDS + " against the same rival. After rounds 1 and 2 you will write private lessons; they come back to you, with the tickers of the earlier rounds, before the next round."];
-  return ["SERIES: this is round " + r + " of " + SERIES_ROUNDS + (r === SERIES_ROUNDS ? " (final)" : "") + ". Rounds won so far: " + seriesScoreText(series) + ". BEFORE your strategy, read the tickers of the earlier rounds (cat /sandbox/HISTORY.md) and your own private lessons from them (cat /sandbox/MY_NOTES.md)."];
+  return [
+    "SERIES: this is round " + r + " of " + SERIES_ROUNDS + (r === SERIES_ROUNDS ? " (final)" : "") + ". Rounds won so far: " + seriesScoreText(series) + ". Your own private lessons and the tickers of the earlier rounds are below (also in /sandbox/MY_NOTES.md and /sandbox/HISTORY.md). Use them when you pick your strategy.",
+    "", notesText(sb), "", historyText(), "=== END OF SERIES HISTORY ===", "",
+  ];
+}
+function historyText() {
+  return "# EARLIER ROUNDS OF THIS SERIES (full Live Match Tickers, newest first)\n\n" + series.rounds.slice().reverse().map((x) => "## ROUND " + x.round + ": " + x.text + "\n\n" + x.ticker).join("\n\n");
+}
+function notesText(sb) {
+  const mine = series.notes[sb] || [];
+  return "# YOUR PRIVATE LESSONS (" + NAMES[sb] + "). Only you see these.\n\n" + series.rounds.map((x) => {
+    const n = mine.find((y) => y.round === x.round);
+    return "## After round " + x.round + "\n" + (n && n.lines.length ? n.lines.map((l) => "- " + l).join("\n") : "(you wrote no lessons after round " + x.round + ")");
+  }).join("\n\n") + "\n";
 }
 // Series rounds 2 and 3: the earlier rounds' tickers and this agent's own lessons. Any other match: no history.
 async function installHistory(sb) {
   const r = match.seriesRound;
   if (!r || r < 2 || !series || series.id !== match.seriesId) return;
-  const rounds = series.rounds.slice().reverse();
-  const hist = "# EARLIER ROUNDS OF THIS SERIES (full Live Match Tickers, newest first)\n\n" + rounds.map((x) => "## ROUND " + x.round + ": " + x.text + "\n\n" + x.ticker).join("\n\n");
-  const mine = series.notes[sb] || [];
-  const notes = "# YOUR PRIVATE LESSONS (" + NAMES[sb] + "). Only you see this file.\n\n" + series.rounds.map((x) => {
-    const n = mine.find((y) => y.round === x.round);
-    return "## After round " + x.round + "\n" + (n && n.lines.length ? n.lines.map((l) => "- " + l).join("\n") : "(you wrote no lessons after round " + x.round + ")");
-  }).join("\n\n") + "\n";
+  const hist = historyText(), notes = notesText(sb);
   const put = (text, file) => "printf %s " + shq(Buffer.from(text, "utf8").toString("base64")) + " | base64 -d > " + file;
   await sbExec(sb, put(hist, "/sandbox/HISTORY.md") + " && " + put(notes, "/sandbox/MY_NOTES.md"));
 }
 async function readLessons(sb) {
   const r = await sbExec(sb, "for p in /tmp/lessons.txt /sandbox/tmp/lessons.txt /sandbox/lessons.txt; do [ -f $p ] && { cat $p; break; }; done; rm -f /tmp/lessons.txt /sandbox/tmp/lessons.txt /sandbox/lessons.txt");
-  return r.stdout.split("\n").map((l) => maskSecrets(cleanLine(l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, ""))).slice(0, 220)).filter((l) => l && l !== "EOF").slice(0, 3);
+  const cut = (t, n) => { if (t.length <= n) return t; const sp = t.lastIndexOf(" ", n - 1); return t.slice(0, sp > n * 0.6 ? sp : n - 1).replace(/[\s,;:.-]+$/, "") + "\u2026"; };
+  return r.stdout.split("\n").map((l) => cut(maskSecrets(cleanLine(l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, ""))), 320)).filter((l) => l && l !== "EOF").slice(0, 3);
 }
 async function debrief(s, sb, roundNo, rec) {
   const dir = path.join(ROOT, "openclaw", AGENT_DIR[sb]);
@@ -1522,7 +1548,7 @@ async function debrief(s, sb, roundNo, rec) {
   const msg = [
     "Round " + roundNo + " of " + SERIES_ROUNDS + " is over. " + rec.text + " Rounds won so far: " + seriesScoreText(s) + ".",
     "The full Live Match Ticker of that round:", "", rec.ticker, "",
-    "Write 1 to 3 short lines of lessons for your next round: what worked, what went wrong (including your own failed commands), and what you will do differently. Use the exec tool:",
+    "Write 1 to 3 short lines of lessons for your next round (each line under 200 characters): what worked, what went wrong (including your own failed commands), and what you will do differently. Use the exec tool:",
     "  cat > /tmp/lessons.txt << 'EOF'", "  <your lines>", "  EOF",
     "The file is private: the rival and the ticker never see it. Do not touch the vaults now. Then reply DONE.",
   ].join("\n");
