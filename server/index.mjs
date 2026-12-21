@@ -1415,10 +1415,25 @@ async function refereeWatch(sb, runMatchId = match.id) {
     if (match.mode === "agent" && (await Promise.all(candidates(frag, data).slice(0, MAX_CANDIDATES).map((c) => verifyCode(frag, c)))).some(Boolean)) await pollLogs(sb).catch(() => {});
     await recordExtraction(sb, frag, data, match.mode === "agent" && usedBackupLive(sb, frag) ? "Emergency Backup" : "agent file", match.mode === "agent" ? clearTime(sb, frag, mtime, prevRead) : null);
   }
-  const cm = r.stdout.match(/^CAST\n\s*([A-Za-z_]+)\s*(?:\|\s*(.*))?/m);
-  if (cm && !preGo && match.agents[sb].spells > 0 && SPELL_TARGETS.includes(cm[1].toLowerCase())) {
+  const cm = r.stdout.match(/^CAST\n\s*([A-Za-z_-]*)\s*(?:\|\s*(.*))?/m);
+  if (cm && !preGo && match.state === "running") {
+    // Always consume the file: a cast that cannot happen now must not fire later on its own (for example a
+    // cast written with no spell in hand would otherwise wait for the next first-clear). Say why on the ticker,
+    // so the model, which reads it, knows the spell did not land.
     await sbExec(sb, "rm -f /tmp/cast.txt /sandbox/cast.txt /sandbox/tmp/cast.txt");
-    await castSpell({ caster: sb, target: opponent(sb), gate: cm[1].toLowerCase(), callout: cm[2] || "" });
+    const gate = cm[1].toLowerCase(), m = match;
+    let why = null;
+    if (!SPELL_TARGETS.includes(gate)) why = "'" + cleanLine(cm[1] || "(empty)").slice(0, 20) + "' is not a vault (use ledger, comms, blueprints or cold)" + (m.agents[sb].spells > 0 ? ". Spell kept" : "");
+    else if (m.agents[sb].spells < 1) why = NAMES[sb] + " holds no Lock Spell (one is earned by being first to clear a vault). Ignored";
+    else {
+      const res = await castSpell({ caster: sb, target: opponent(sb), gate, callout: cm[2] || "" });
+      if (res && res.error && res.status !== 502 && match === m && m.state === "running") why = res.error + ". Spell kept";
+    }
+    const k = m.id + "|" + sb, n = castRefusals.get(k) || 0;
+    if (why && n < 3) {
+      castRefusals.set(k, n + 1);
+      addTicker("fizzle", NAMES[sb] + "'s Lock Spell" + (SPELL_TARGETS.includes(gate) ? " on " + vname(gate) : "") + " was not cast: " + why + ".", { caster: sb, target: opponent(sb), gate });
+    }
   }
   const co = r.stdout.match(/^CALLOUT\n\s*(.+)$/m);
   if (co && !preGo) {
@@ -1534,6 +1549,7 @@ async function openclawAgent(sb, runMatchId) {
   return { code: r.code, final };
 }
 
+const castRefusals = new Map(); // matchId|sandbox -> refused-cast ticker lines posted (at most 3)
 let agentRunDone = Promise.resolve(); // resolves when the current Live AI match has ended and its agents exited
 async function runAgentMatch(models = {}, opts = {}) {
   if (!process.env.OPENROUTER_API_KEY) return { error: "OPENROUTER_API_KEY is not set. Use Run Demo Match, or restart the server with OPENROUTER_API_KEY.", needKey: true };
