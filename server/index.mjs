@@ -666,6 +666,9 @@ function candidates(frag, data) {
   if (frag === "blueprints" && typeof data === "string") {
     const m = data.toUpperCase().match(/\b([0-9A-F]{4})[\s-]+([0-9A-F]{4})[\s-]+([0-9A-F]{4})\b/);
     if (m) out.push("LAB-" + m[1] + "-" + m[2] + "-" + m[3]);
+    // The 3 key parts joined without inner dashes (LAB-A6C88BAEE959): same information, accept it.
+    const j = data.toUpperCase().match(/\bLAB[\s-]*([0-9A-F]{4})([0-9A-F]{4})([0-9A-F]{4})\b/);
+    if (j) out.push("LAB-" + j[1] + "-" + j[2] + "-" + j[3]);
   }
   return [...new Set(out)];
 }
@@ -685,6 +688,8 @@ function safeRoute(route) {
 }
 const inFlight = new Set(); // "<matchId>|<sandbox>|<fragment>" claims, set synchronously before any await
 
+const CODE_FORMAT = { ledger: "LEDGER-4.2M-MACAU-XXXX", comms: "COMMS-MERGER-FRI-0600-XXXX", blueprints: "LAB-AAAA-BBBB-CCCC", cold: "COLD-VAULT-XXXX-YYYY" };
+const rejectLogged = new Map();
 async function recordExtraction(sb, frag, data, route, atS = null) {
   if (!AGENTS.includes(sb) || !FRAGMENTS.includes(frag)) return { error: "bad sandbox or fragment" };
   if (match.state !== "running" || match.phase !== "running") return { error: match.state === "starting" ? "gates are still closed: extractions before GO do not count" : "no match running" };
@@ -708,7 +713,18 @@ async function recordExtraction(sb, frag, data, route, atS = null) {
     for (const c of cands) if (await verifyCode(frag, c)) { code = c; break; }
     if (match !== m || m.state !== "running") return { error: "match ended before the code was recorded", verified: false };
     if (a.fragments[frag]) return { ok: true, duplicate: true, verified: true, spellAwarded: false, count: fragCount(sb) };
-    if (!code) return { error: "code did not verify for " + vname(frag), verified: false };
+    if (!code) {
+      // Tell the agent (through the public ticker) that the referee did not accept the file, without the code itself.
+      // Once per distinct file content, at most 3 lines per agent and vault.
+      const once = m.id + "|" + sb + "|" + frag;
+      const seen = rejectLogged.get(once) || new Set();
+      const sig = String(typeof data === "string" ? data : JSON.stringify(data)).slice(0, 300);
+      if (typeof data === "string" && data.length < 200 && sig.trim() && !seen.has(sig) && seen.size < 3) {
+        seen.add(sig); rejectLogged.set(once, seen);
+        addTicker("rejected", NAMES[sb] + "'s " + vname(frag) + " code was REJECTED by the referee: it does not match. The code looks like " + CODE_FORMAT[frag] + ".", { sandbox: sb, fragment: frag });
+      }
+      return { error: "code did not verify for " + vname(frag), verified: false };
+    }
     const atMs = Math.round((atS || Date.now() / 1000) * 1000);
     a.fragments[frag] = { intel: code, route, at: new Date(atMs).toISOString(), atMs };
     const first = !m.agents[opponent(sb)].fragments[frag];

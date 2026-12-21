@@ -29,7 +29,6 @@ for (const col of document.querySelectorAll(".col")) {
   col.appendChild($("#coltpl").content.cloneNode(true));
   col.classList.add(sb === "arena-alpha" ? "viper" : "specter");
   $(".agentname", col).textContent = SBS[sb];
-  setAvatar(sb, null, null);
   $(".sbname", col).textContent = sb;
   $(".vaults", col).innerHTML = VAULTS.map(([g, name, tier, sub]) =>
     '<div class="vault" data-gate="' + g + '"><div class="vtop"><span class="vname">' + name + '</span><span class="tier t-' + g + '">' + tier + '</span></div>' +
@@ -40,6 +39,7 @@ for (const col of document.querySelectorAll(".col")) {
   $(".trap", col).onclick = () => trap(sb);
   $(".model", col).onchange = (e) => { state.picked[sb] = e.target.value; };
   cols[sb] = col;
+  setAvatar(sb, null, null);
 }
 
 function notice(text, bad) {
@@ -214,7 +214,7 @@ function renderAgent(sb, m) {
   $("#score-" + sb).textContent = a.count;
   $("#meta-" + sb).textContent = "Lock Spells: " + a.spells + (a.spellsCast ? " (used " + a.spellsCast + ")" : "");
   $(".version", col).textContent = "OpenShell v" + (a.policyVersion ?? "?");
-  setAvatar(sb, a.callsign, m.mode === "agent" ? a.model : null);
+  setAvatar(sb, a.callsign, m.mode === "agent" ? a.model : m.mode === "sim-match" && a.callsign ? "scripted demo" : null);
   const strat = $(".strategy", col);
   if (m.mode === "agent") strat.textContent = a.strategy ? "Strategy: " + a.strategy : (m.phase === "gate" || m.phase === "countdown" ? "Strategy: booting at the gate..." : "Strategy: model decides");
   else if (m.mode === "sim-match" && a.strategy) strat.textContent = "Strategy: " + a.strategy;

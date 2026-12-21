@@ -195,3 +195,11 @@ select { background: #0a0f19; color: var(--text); border: 1px solid var(--line);
 .ssub { text-align: center; min-height: 14px; }
 .namebox { flex: none; max-width: 230px; }
 .namebox h2 { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Column header: name row on top, the strategy on its own line below (2 lines max) */
+.colhead { flex-wrap: wrap; row-gap: 6px; }
+.colhead .avatar { min-width: 40px; }
+.colhead .namebox { margin-right: auto; }
+.colhead .pill.strategy { order: 10; flex: 1 1 100%; min-width: 0; border-radius: 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; line-height: 1.35; }
+.colhead .pill.strategy.hidden { display: none; }
+.colhead .namebox { max-width: 200px; }
+.colhead .modelpick select { max-width: 170px; }
