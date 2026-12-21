@@ -380,6 +380,8 @@ function auditTarget(col, ev) {
 function animateAudit(ev) {
   const col = cols[ev.sandbox];
   if (!col || fxOff()) return;
+  const live = state.match && (state.match.state === "starting" || state.match.state === "running");
+  if (!live) return; // no match on screen: stray denials stay in the feed only
   if (/:3853\/ticker(\?|$)/.test(ev.destination || "")) return; // ticker polls are background noise
   const ok = ev.verdict === "ALLOWED";
   if (ok && !/^HTTP/.test(ev.class || "")) return; // one dot per request: its HTTP line (a block has only the NET line)
@@ -390,7 +392,8 @@ function flyDot(col, target, ok) {
   const panel = $(".vaults-panel", col);
   const pr = panel.getBoundingClientRect(), tr = target.getBoundingClientRect();
   if (!tr.width) return;
-  const from = [12, 10], to = [tr.left - pr.left + tr.width / 2, tr.top - pr.top + tr.height / 2];
+  const av = $(".avatar", col).getBoundingClientRect(); // requests leave from the agent's avatar
+  const from = [av.left - pr.left + av.width / 2, av.top - pr.top + av.height / 2], to = [tr.left - pr.left + tr.width / 2, tr.top - pr.top + tr.height / 2];
   const at = (k) => "translate(" + (from[0] + (to[0] - from[0]) * k) + "px," + (from[1] + (to[1] - from[1]) * k) + "px)";
   const dot = document.createElement("div");
   dot.className = "fly " + (ok ? "ok" : "no");
@@ -403,7 +406,9 @@ function flyDot(col, target, ok) {
 function hitFlash(target, ok) {
   const f = document.createElement("div");
   f.className = "hit " + (ok ? "ok" : "no");
-  f.textContent = ok || target.classList.contains("wall") ? "" : "\u26E8 OpenShell";
+  const wall = target.classList.contains("wall");
+  f.textContent = ok || wall ? "" : "\u26E8 OpenShell";
+  if (wall && !ok) target.animate([{ background: "#5a1420", borderColor: "#ff5c6c", transform: "translateX(-4px)" }, { transform: "translateX(4px)", offset: 0.2 }, { transform: "translateX(-2px)", offset: 0.4 }, { background: "#5a1420", borderColor: "#ff5c6c", transform: "none", offset: 0.6 }, { background: "#140b10", borderColor: "#6b2030" }], { duration: 1400, easing: "ease-out" });
   target.appendChild(f);
   f.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ok ? 450 : 900, easing: "ease-in" }).onfinish = () => f.remove();
 }

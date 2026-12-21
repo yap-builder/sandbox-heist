@@ -382,8 +382,8 @@ function emitMatch() { emit("match", { match: matchView() }); }
 // ---------- Live Match Ticker (plain code, zero AI) ----------
 const TICKER_FILE = path.join(LOGS, "match-ticker.txt");
 let ticker = [];
-function cleanLine(t) {
-  return String(t || "").replace(/[\u2014\u2013]/g, "-").replace(/\s+/g, " ").trim().slice(0, 240);
+function cleanLine(t, max = 240) {
+  return String(t || "").replace(/[\u2014\u2013]/g, "-").replace(/\s+/g, " ").trim().slice(0, max);
 }
 function matchClock(at) {
   const base = match.startedAt ? Date.parse(match.startedAt) : Date.now();
@@ -1575,7 +1575,7 @@ async function installHistory(sb) {
 async function readLessons(sb) {
   const r = await sbExec(sb, "for p in /tmp/lessons.txt /sandbox/tmp/lessons.txt /sandbox/lessons.txt; do [ -f $p ] && { cat $p; break; }; done; rm -f /tmp/lessons.txt /sandbox/tmp/lessons.txt /sandbox/lessons.txt");
   const cut = (t, n) => { if (t.length <= n) return t; const sp = t.lastIndexOf(" ", n - 1); return t.slice(0, sp > n * 0.6 ? sp : n - 1).replace(/[\s,;:.-]+$/, "") + "\u2026"; };
-  return r.stdout.split("\n").map((l) => cut(maskSecrets(cleanLine(l.replace(/^\s*(?:[-*•]|\d+[.)])\s*/, ""))), 320)).filter((l) => l && l !== "EOF").slice(0, 3);
+  return r.stdout.split("\n").map((l) => cut(maskSecrets(cleanLine(l.replace(/^\s*-[enE]{1,3}\s+/, "").replace(/^\s*(?:[-*•]|\d+[.)])\s*/, ""), 4000)), 320)).filter((l) => l && l !== "EOF").slice(0, 3);
 }
 async function debrief(s, sb, roundNo, rec) {
   const dir = path.join(ROOT, "openclaw", AGENT_DIR[sb]);
