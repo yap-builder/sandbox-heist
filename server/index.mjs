@@ -386,7 +386,8 @@ function emitMatch() { emit("match", { match: matchView() }); }
 const TICKER_FILE = path.join(LOGS, "match-ticker.txt");
 let ticker = [];
 function cleanLine(t, max = 240) {
-  return String(t || "").replace(/[\u2014\u2013]/g, "-").replace(/\s+/g, " ").trim().slice(0, max);
+  // \x1b[..m terminal colour codes (also when the ESC byte was already dropped) never reach the ticker.
+  return String(t || "").replace(/\x1b?\[[0-9;]*m/g, "").replace(/[\u2014\u2013]/g, "-").replace(/\s+/g, " ").trim().slice(0, max);
 }
 function matchClock(at) {
   const base = match.startedAt ? Date.parse(match.startedAt) : Date.now();

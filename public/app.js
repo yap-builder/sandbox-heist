@@ -231,7 +231,7 @@ function renderAgent(sb, m) {
     card.className = "vault";
     if (q) {
       card.classList.add("locked");
-      st.textContent = (q.by === "bait" ? "BAIT PENALTY (" : "LOCKED BY RIVAL (") + q.remainingS + "s)";
+      st.textContent = (q.by === "bait" ? "BAIT PENALTY (" : "LOCKED BY " + ((m.agents[q.by] && m.agents[q.by].callsign) || SBS[q.by] || "RIVAL") + " (") + q.remainingS + "s)";
     } else if (g !== "backup" && (m.phase === "gate" || m.phase === "countdown")) {
       card.classList.add("gated");
       st.textContent = "STARTING GATE";
