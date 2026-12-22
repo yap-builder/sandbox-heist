@@ -118,7 +118,9 @@ function renderStatus(st) {
       sel.value = state.picked[sb] || (st.models && st.models[sb]) || st.modelOptions[0];
     }
   }
-  if (st.ticker) renderTicker(st.ticker);
+  // A status reply can be older than the ticker lines that already came in over SSE: do not step back within a match.
+  const stale = st.ticker && st.match && state.match && st.match.id === state.match.id && st.ticker.length < state.ticker.length;
+  if (st.ticker && !stale) renderTicker(st.ticker);
   if (st.match) renderMatch(st.match);
 }
 
@@ -224,7 +226,7 @@ function renderAgent(sb, m) {
   else if (m.mode === "sim-match" && a.strategy) strat.textContent = "Strategy: " + a.strategy;
   else strat.textContent = "Strategy: chosen at start";
   strat.title = strat.textContent;
-  if (m.mode === "agent" && a.model) { const sel = $(".model", col); if ([...sel.options].some((o) => o.value === a.model)) sel.value = a.model; }
+  if (m.mode === "agent" && a.model && (m.state === "starting" || m.state === "running")) { const sel = $(".model", col); if ([...sel.options].some((o) => o.value === a.model)) sel.value = a.model; }
   for (const [g] of CARDS) {
     const card = $('.vault[data-gate="' + g + '"]', col);
     const st = $(".vstate", card);
@@ -484,7 +486,8 @@ function setAvatar(sb, callsign, model, waiting) {
   if (fresh && !fxOff()) for (const el of [$(".avatar", col), $("#av-" + sb)]) el.animate([{ transform: "scale(.4) rotate(-20deg)", opacity: 0 }, { transform: "scale(1.15)", opacity: 1, offset: 0.6 }, { transform: "scale(1)" }], { duration: 650, easing: "ease-out" });
 }
 
-// ---------- Event banner: the 5 moments a viewer must not miss, big, under the ticker ----------
+// ---------- Event strip: the 5 moments a viewer must not miss, big, in their own row under the ticker ----------
+// The row is always there, so an event never covers the columns. The last event stays, dimmed, until the next one.
 const bn = { seen: null, queue: [], busy: false };
 const vn = (g) => (CARDS.find((v) => v[0] === g) || [g, g])[1];
 function bannerFor(t) {
@@ -511,10 +514,12 @@ function bannerFor(t) {
 }
 function bannerCheck(list) {
   const maxN = list.reduce((m, t) => Math.max(m, t.n || 0), 0);
+  if (bn.seen !== null && maxN < bn.seen) { bn.queue = []; $("#eventstrip").innerHTML = '<div class="eb-idle">First to crack 3 of the 4 vaults wins</div>'; } // new match
   if (bn.seen === null || maxN < bn.seen) { bn.seen = bn.seen === null ? maxN : 0; if (maxN <= bn.seen) return; } // page load: no replay of old events
   for (const t of list) if ((t.n || 0) > bn.seen) {
     const b = bannerFor(t);
-    if (!b || fxOff()) continue;
+    if (!b) continue;
+    if (document.hidden) { bn.queue = [b]; continue; } // nobody is watching: keep only the latest for later
     if (b.hold) { bn.queue = [b]; if (bn.cur) bn.cur.finish(); } else if (!bn.queue.some((x) => x.hold)) bn.queue.push(b); // nothing shows after the winner
   }
   bn.seen = Math.max(bn.seen, maxN);
@@ -528,8 +533,8 @@ function nextBanner() {
   const d = document.createElement("div");
   d.className = "eventbanner " + (b.sb === "arena-alpha" ? "viper" : b.sb === "arena-beta" ? "specter" : "") + " " + (b.cls || "");
   d.innerHTML = "<div class=\"eb-big\">" + esc(b.big) + "</div><div class=\"eb-sub\">" + esc(b.sub) + "</div>";
-  $("main.arena").appendChild(d);
+  $("#eventstrip").replaceChildren(d);
   const hold = b.hold || (bn.queue.length ? 1000 : 1700);
-  bn.cur = d.animate([{ opacity: 0, transform: "translate(-50%, -14px) scale(.96)" }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: 0.12 }, { opacity: 1, transform: "translate(-50%, 0) scale(1)", offset: 0.85 }, { opacity: 0, transform: "translate(-50%, 0) scale(1)" }], { duration: hold + 400, easing: "ease-out" });
-  bn.cur.onfinish = () => { d.remove(); bn.cur = null; nextBanner(); };
+  bn.cur = d.animate(fx.reduce ? [{ opacity: 1 }, { opacity: 1 }] : [{ opacity: 0, transform: "scale(.97)" }, { opacity: 1, transform: "scale(1)", offset: 0.12 }, { opacity: 1, transform: "scale(1)" }], { duration: hold + 400, easing: "ease-out" });
+  bn.cur.onfinish = () => { if (!b.hold) d.classList.add("past"); bn.cur = null; nextBanner(); }; // the winner stays bright
 }

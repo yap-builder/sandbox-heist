@@ -208,17 +208,19 @@ select { background: #0a0f19; color: var(--text); border: 1px solid var(--line);
 .colhead .pill.strategy.hidden { display: none; }
 .colhead .namebox { max-width: 200px; }
 .colhead .modelpick select { max-width: 170px; }
-/* Event banner: big, under the ticker, over the column headers (static info) */
-main.arena { position: relative; }
-.eventbanner { position: absolute; left: 50%; top: 2px; transform: translateX(-50%); min-width: 56%; max-width: 92%; z-index: 30; pointer-events: none; padding: 12px 26px 11px; border-radius: 14px; background: rgba(11, 18, 32, .96); border: 2px solid var(--cyan); box-shadow: 0 0 34px rgba(0, 0, 0, .6); text-align: center; }
+/* Event strip: its own row between the ticker and the columns, always the same height */
+.eventstrip { margin: 4px 16px 2px; height: 66px; display: grid; }
+.eb-idle { display: grid; place-items: center; border: 1px dashed var(--line); border-radius: 12px; color: var(--muted); font-weight: 700; letter-spacing: 1px; }
+.eventbanner { display: flex; flex-direction: column; justify-content: center; padding: 4px 20px; border-radius: 12px; background: rgba(11, 18, 32, .96); border: 2px solid var(--cyan); text-align: center; min-width: 0; overflow: hidden; transition: opacity .4s; }
+.eventbanner.past { opacity: .55; box-shadow: none !important; }
 .eventbanner.viper { border-color: var(--viper); box-shadow: 0 0 30px rgba(180, 140, 255, .45); }
 .eventbanner.specter { border-color: var(--specter); box-shadow: 0 0 30px rgba(255, 159, 67, .45); }
-.eventbanner .eb-big { font-size: 28px; font-weight: 900; letter-spacing: 1.5px; line-height: 1.15; }
+.eventbanner .eb-big { white-space: nowrap; font-size: 25px; font-weight: 900; letter-spacing: 1.5px; line-height: 1.15; }
 .eventbanner.viper .eb-big { color: var(--viper); }
 .eventbanner.specter .eb-big { color: var(--specter); }
 .eventbanner.bad .eb-big { color: var(--red); }
 .eventbanner.bad { border-color: var(--red); box-shadow: 0 0 30px rgba(255, 92, 108, .45); }
-.eventbanner .eb-sub { margin-top: 4px; font: 13px ui-monospace, monospace; color: #9fb0cc; }
+.eventbanner .eb-sub { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-top: 2px; font: 13px ui-monospace, monospace; color: #9fb0cc; }
 .tn.viper { color: var(--viper); }
 .tn.specter { color: var(--specter); }
 /* Smaller laptop screens: keep the top bar on one line, then let it wrap */

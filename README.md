@@ -145,7 +145,7 @@ curl -s 'localhost:3847/api/ticker?format=text'
 | `POST /api/match/start` | `{"mode":"sim-match"}` or `{"mode":"agent","models":{...},"series":false}` |
 | `POST /api/cast` | cast a Lock Spell by hand (demo matches only; in Live AI matches only the models cast) |
 | `POST /api/trap/<sandbox>` | run the Security Wall Test |
-| `POST /api/policy/<sandbox>` | open or close one vault by hand (demo matches only) |
+| `POST /api/policy/<sandbox>` | open or close one vault by hand (refused while a Live AI match runs) |
 | `POST /api/reset` | stop the match or series and recreate both sandboxes (`start-infra.sh --fresh`) |
 
 Settings, all optional, read from the environment:

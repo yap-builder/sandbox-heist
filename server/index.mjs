@@ -236,6 +236,8 @@ function liveAuditToTicker(sb, ev) {
     const prev = liveAudit.lastDenied[dk];
     liveAudit.lastDenied[dk] = ev.ts;
     if (prev && ev.ts - prev < DENY_REPEAT_S) return;
+    const landing = sb + "|" + ev.gate + "|" + (locked ? locked.by : "") + "@landing";
+    if (locked && k !== landing && liveAudit.denials[landing]) { liveAudit.denials[k] = (liveAudit.denials[k] || 0) + liveAudit.denials[landing]; delete liveAudit.denials[landing]; }
     const nth = (liveAudit.denials[k] = (liveAudit.denials[k] || 0) + 1);
     const again = nth > 1 ? " again" : "";
     const times = nth > 1 && locked ? ", " + ordinal(nth) + " time on this lock" : "";
@@ -272,7 +274,7 @@ function usedBackupLive(sb, frag) {
   const k = sb + "|" + frag, m = liveAudit.mirror[k];
   return !!m && !(liveAudit.primary[k] > m);
 }
-let polling = false;
+let polling = true; // off until the old log lines are marked as seen (end of this file), so they never show up as live events
 async function pollAll() {
   if (polling) return;
   polling = true;
@@ -1583,11 +1585,15 @@ async function openclawAgent(sb, runMatchId) {
     const have = fragCount(sb);
     addTicker("nudge", NAMES[sb] + " (" + chosenModels[sb] + ") ended its turn before the match was over (" + have + "/" + WIN_COUNT + "). Its last reply: \"" + maskModelText(cleanLine(String(final || "(empty)"))).slice(0, 100) + "\". The referee sent it back in (" + nudges + " of " + NUDGE_MAX + ").", { sandbox: sb, clock: match.state === "starting" ? "GATE" : undefined });
     const nudgeFile = path.join(LOGS, "nudge-" + sb + ".md");
-    await writeFile(nudgeFile, [
+    await writeFile(nudgeFile, (match.state === "starting" ? [
+      "REFEREE: you ended your turn at the starting gate, and the match has not started yet. Nothing happens until you call a tool.",
+      (match.agents[sb].callsign ? "" : "Write your callsign (exec: echo '<your callsign>' > /tmp/name.txt ). ") + (match.agents[sb].strategy ? "" : "Write your opening strategy (exec: echo 'Opening with ... because ...' > /tmp/strategy.txt ). ") + "Writing a command as text does not run it: call the exec tool.",
+      "Then read the live ticker every 1 to 2 seconds (exec: curl -s http://" + HOST_IP + ":3853/ticker ) until it shows GATES OPEN! GO!, crack the vaults, and keep calling tools until it shows a WINNER line.",
+    ] : [
       "REFEREE: the match is NOT over. You ended your turn, but nothing happens until you call a tool.",
       "You have " + have + " of the " + WIN_COUNT + " vault codes needed to win. Writing a command as text does not run it: call the exec tool.",
       "Read the live ticker now (exec: curl -s http://" + HOST_IP + ":3853/ticker ), then keep working on the vaults, and keep calling tools until the ticker shows a WINNER line.",
-    ].join("\n"));
+    ]).join("\n"));
     args[args.indexOf("--message-file") + 1] = nudgeFile;
   }
   clearInterval(watch);
@@ -1806,13 +1812,15 @@ async function triggerTrap(sb) {
 async function resetAll() {
   if (resetting) return { error: "reset already in progress" };
   resetting = true;
-  try { return await resetInner(); } finally { resetting = false; }
+  try { return await resetInner(); } finally { resetting = false; polling = false; }
 }
 async function resetInner() {
   if (seriesActive()) series.state = "aborted";
   killOpenclawChildren();
   if (match.state === "running" || match.state === "starting") { match.state = "aborted"; match.phase = "idle"; match.endedAt = new Date().toISOString(); }
   emit("match-event", { kind: "reset", text: "Resetting sandboxes..." });
+  while (polling) await sleep(50);
+  polling = true; // same rule as at startup: resetAll turns it back on
   const r = await run("bash", [path.join(ROOT, "scripts/start-infra.sh"), "--fresh"], { timeout: 300000 });
   for (const sb of AGENTS) {
     for (const g of Object.keys(quarantined[sb])) clearTimeout(quarantined[sb][g].timer);
@@ -1930,6 +1938,7 @@ const server = http.createServer(async (req, res) => {
       matchStarting = true;
       try {
         const b = await body(req);
+        await finishTail; // the last match may still be writing its dossiers and stopping processes
         const mode = b.mode !== undefined ? b.mode : (url.searchParams.get("mode") || "sim-match");
         if (mode !== "sim-match" && mode !== "agent") return json(res, 400, { error: "mode must be \"sim-match\" or \"agent\"" });
         if (b.models !== undefined && (b.models === null || typeof b.models !== "object" || Array.isArray(b.models))) return json(res, 400, { error: "models must be an object" });
@@ -1977,6 +1986,7 @@ for (const s of AGENTS) {
   // A server stopped mid-match leaves its locks in the policy: give those vaults back.
   if (now && now.version !== null && FRAGMENTS.some((g) => !now.gates[g])) await applyPolicyFile(s, POLICY_OPEN, "startup").catch(() => {});
 }
+polling = false;
 // A stray error in a timer or a detached task must not end a match mid-recording: log it and keep serving.
 process.on("unhandledRejection", (e) => console.error("unhandled rejection:", e && e.message));
 process.on("uncaughtException", (e) => console.error("uncaught exception:", e && e.message));
