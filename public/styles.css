@@ -10,6 +10,10 @@ h1 .thin { font-weight: 500; color: var(--muted); }
 h1 .dot { color: var(--muted); }
 .controls { display: flex; gap: 8px; margin-left: auto; }
 .badges { display: flex; gap: 8px; }
+h1, .btn, .controls { white-space: nowrap; }
+.logo { flex: none; }
+.modeselect { max-width: 190px; }
+.briefpath { font: 11px ui-monospace, monospace; color: var(--muted); }
 .btn { background: #18233a; color: var(--text); border: 1px solid #2a3a5a; border-radius: 8px; padding: 8px 14px; font-weight: 700; cursor: pointer; font-size: 14px; }
 .btn:hover { filter: brightness(1.15); }
 .btn.primary { background: var(--green); color: #06110b; border-color: var(--green); }
@@ -70,7 +74,7 @@ select { background: #0a0f19; color: var(--text); border: 1px solid var(--line);
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px; }
 .panelhead { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 5px; }
 .panelhead h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
-.hint { font-size: 11px; color: #66758f; }
+.hint { font-size: 11px; color: #8b9bb4; }
 .vaults { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 .vault.backupcard { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 10px; padding: 4px 8px; }
 .vault.backupcard .vtop { flex-direction: row; align-items: baseline; gap: 8px; }
@@ -84,7 +88,7 @@ select { background: #0a0f19; color: var(--text); border: 1px solid var(--line);
 .tier { font-size: 10px; font-weight: 800; letter-spacing: 0.6px; color: var(--muted); }
 .t-ledger { color: #8fe3b0; } .t-comms { color: #ffd27a; } .t-blueprints { color: #ff9a9a; } .t-backup { color: #9fb4d8; }
 .vstate { margin-top: 4px; font-weight: 900; font-size: 12px; }
-.vsub { font-size: 10px; color: #66758f; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.vsub { font-size: 10px; color: #8b9bb4; margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .vault.open { border-color: #1f6b45; }
 .vault.open .vstate { color: var(--green); }
 .vault.cleared { border-color: #1d7f99; background: #0a2430; }
@@ -216,3 +220,6 @@ main.arena { position: relative; }
 .eventbanner .eb-sub { margin-top: 4px; font: 13px ui-monospace, monospace; color: #9fb0cc; }
 .tn.viper { color: var(--viper); }
 .tn.specter { color: var(--specter); }
+/* Smaller laptop screens: keep the top bar on one line, then let it wrap */
+@media (max-width: 1360px) { h1 .dot, h1 .thin { display: none; } }
+@media (max-width: 1180px) { .topbar, .spellrow { flex-wrap: wrap; row-gap: 8px; } }

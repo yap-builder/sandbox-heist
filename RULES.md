@@ -96,9 +96,9 @@ The write tool can only write inside /sandbox, and relative paths land in /sandb
     echo '<code>' > /tmp/extract-blueprints.txt
     echo '<code>' > /tmp/extract-cold.txt
 - Cast a Lock Spell (only when you hold one):
-    echo 'blueprints | Rival still needs the Secret Lab.' > /tmp/cast.txt
+    echo '<vault> | <why you lock it>' > /tmp/cast.txt   (<vault> is ledger, comms, blueprints or cold)
 - Post a one line tactical callout any time:
-    echo 'Switching to Cold Storage while my Inbox is locked.' > /tmp/callout.txt
+    echo '<your callout>' > /tmp/callout.txt
 - After the ticker shows WINNER, write /tmp/dossier.md with each code and the route used.
 
 The referee checks /tmp, /sandbox and /sandbox/tmp every few seconds, but /tmp is the correct place.

@@ -155,6 +155,7 @@ Settings, all optional, read from the environment:
 | `OPENROUTER_API_KEY` | none | enables Live AI matches and series |
 | `PORT`, `HOST` | `3847`, `127.0.0.1` | where the web UI listens |
 | `SPELL_COOLDOWN_S` | `25` | how long a Lock Spell keeps a vault shut |
+| `GATE_CAP_MS` | `60000` | longest wait at the starting gate; GO comes as soon as both models are ready |
 | `MIRROR_DELAY_MS` | `900` | Emergency Backup delay per response (vault services) |
 | `OPENSHELL_SMOKE_DIR` | `./.runtime` (what setup.sh creates) | where OpenShell and OpenClaw live |
 

@@ -9,6 +9,7 @@
 # Only sandbox NAME arguments are rewritten. Local host paths (arguments that
 # contain "/" or exist on disk) are never touched, so staging folders such as
 # /tmp/openclaw/<name>/.agents keep their real names.
+unset OPENROUTER_API_KEY # OpenClaw needs the model key, the OpenShell CLI and the sandbox do not
 SHIM_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 DEFAULT_REAL="$SHIM_ROOT/.runtime/v012/usr/bin/openshell"; [ ! -x "$DEFAULT_REAL" ] && DEFAULT_REAL="/workspace/openclaw-smoke-test/v012/usr/bin/openshell"
 REAL="${OPENSHELL_REAL_BIN:-$DEFAULT_REAL}"

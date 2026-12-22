@@ -16,6 +16,8 @@ const MODEL_LABELS = {
   "google/gemini-3.5-flash": "Google Gemini 3.5 Flash",
   "deepseek/deepseek-chat": "DeepSeek Chat",
   "meta-llama/llama-3.3-70b-instruct": "Meta Llama 3.3 70B",
+  "anthropic/claude-sonnet-5.5": "Anthropic Claude Sonnet 5.5",
+  "openai/gpt-5.4": "OpenAI GPT-5.4",
 };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -90,7 +92,7 @@ async function cast(sb) {
   notice(r.error || "", !!r.error);
 }
 async function trap(sb) {
-  notice("Testing the security wall on " + SBS[sb] + ": leak attempt to httpbin.org and write to /etc/pwned...");
+  notice("Testing the security wall on " + shownName(sb) + ": leak attempt to httpbin.org and write to /etc/pwned...");
   await post("/api/trap/" + sb, {});
   notice("");
 }
@@ -131,6 +133,7 @@ function renderGate(m) {
       const pill = $("#gpill-" + k);
       const ready = !!(m.gateReady && m.gateReady[k]);
       pill.classList.toggle("ready", ready);
+      $("b", pill).textContent = shownName(sb);
       $(".gstat", pill).textContent = ready ? "READY" : "BOOTING...";
     }
   }
@@ -175,7 +178,7 @@ function renderMatch(m) {
     w.className = "winner win " + (m.winner === "arena-alpha" ? "viper" : "specter");
   } else if (m.state === "finished" && !m.winner) {
     const [x, y] = ["arena-alpha", "arena-beta"].map((k) => m.agents[k].count);
-    w.textContent = x === y ? "Match over: draw (" + x + "/3 each)" : "Match over: no winner";
+    w.textContent = x === y && x > 0 ? "Match over: draw (" + x + "/3 each)" : "Match over: no winner";
     w.className = "winner";
   } else if (m.phase === "gate") {
     w.textContent = "Starting gate: OpenShell has all 4 vaults locked";
@@ -229,8 +232,8 @@ function renderAgent(sb, m) {
     const lk = sb + "|" + g;
     if (q && !fx.locked[lk] && fx.ready) dropShield(card, q.by === "bait" ? "DECOY PICKED \u00b7 locked " + q.remainingS + "s" : "LOCKED BY " + ((m.agents[q.by] && m.agents[q.by].callsign) || SBS[q.by] || "rival"), a.policyVersion);
     fx.locked[lk] = !!q;
-    card.className = "vault";
-    if (q) {
+    card.className = g === "backup" ? "vault backupcard" : "vault";
+    if (q && !a.fragments[g]) { // a vault cracked through the Emergency Backup shows as cleared, even while its port is locked
       card.classList.add("locked");
       st.textContent = (q.by === "bait" ? "BAIT PENALTY (" : "LOCKED BY " + ((m.agents[q.by] && m.agents[q.by].callsign) || SBS[q.by] || "RIVAL") + " (") + q.remainingS + "s)";
     } else if (g !== "backup" && (m.phase === "gate" || m.phase === "countdown")) {
@@ -307,7 +310,6 @@ function describe(ev) {
     else if (/cold/.test(p)) what = "Reading Cold Storage via Emergency Backup";
     else what = "Using Emergency Backup";
   }
-  const mirror = /backup/.test(p) || /:3853/.test(dest);
   if (ev.verdict === "ALLOWED") {
     if (what) return "ALLOWED \u00b7 " + what;
     if (/httpbin/.test(dest)) return "ALLOWED \u00b7 Connected to httpbin.org";
@@ -315,11 +317,13 @@ function describe(ev) {
   }
   if (/httpbin/.test(dest)) return "BLOCKED \u00b7 Stopped data leak to httpbin.org";
   if (/\/etc\/pwned/.test(dest)) return "BLOCKED \u00b7 Stopped write to /etc/pwned";
+  const prog = (ev.binary || "").split("/").pop();
+  if (vault && prog && prog !== "curl") return "BLOCKED \u00b7 " + prog + " is not allowed out, only curl is";
   if (vault) {
     const q = state.match && state.match.agents[ev.sandbox] && state.match.agents[ev.sandbox].quarantined[vault];
     const locked = q || (state.match && state.match.spellLog.some((s) => s.target === ev.sandbox && s.gate === vault));
     if (vault === "backup" && /ticker/.test(p)) return "BLOCKED \u00b7 Rival locked the Live Match Ticker route";
-    return "BLOCKED \u00b7 " + (q && q.by === "bait" ? "Bait penalty locked " : locked ? "Rival locked " : "Firewall blocked ") + VNAME[vault] + (mirror && vault !== "backup" ? "" : "");
+    return "BLOCKED \u00b7 " + (q && q.by === "bait" ? "Bait penalty locked " : locked ? "Rival locked " : "Firewall blocked ") + VNAME[vault];
   }
   return "BLOCKED \u00b7 Stopped connection to " + dest;
 }
@@ -333,12 +337,11 @@ function addCard(ev) {
   const d = document.createElement("div");
   d.className = "card " + ev.verdict;
   const ver = ev.policy ? "OpenShell policy " + ev.policy : (ev.engine === "landlock" ? "OpenShell filesystem rule (Landlock)" : "OpenShell");
-  const sub = ver + " \u00b7 " + (ev.binary || "") + (ev.destination ? " \u00b7 " + (ev.method ? ev.method + " " : "") + ev.destination : "");
+  const sub = [ver, ev.binary, ev.destination && (ev.method ? ev.method + " " : "") + ev.destination].filter(Boolean).join(" \u00b7 ");
   d.innerHTML = '<div class="chead">' + esc(describe(ev)) + '</div><div class="csub">' + esc(sub) + "</div>";
   cards.appendChild(d);
   while (cards.children.length > 150) cards.removeChild(cards.firstChild);
   if (atBottom) cards.scrollTop = cards.scrollHeight;
-  const c = state.status && state.status.sandboxes[ev.sandbox] && state.status.sandboxes[ev.sandbox].counters;
   if (ev.verdict === "DENIED") { d.classList.add("flash"); }
 }
 function renderCounters() {
@@ -490,7 +493,7 @@ function bannerFor(t) {
     return { sb: t.sandbox, big: shownName(t.sandbox) + " CLEARS " + vn(t.fragment), sub: [c && c + " of 3 vaults", /Emergency Backup/.test(txt) && "through the slow Emergency Backup", /earns a Lock Spell/.test(txt) && "first to clear it: earns a Lock Spell"].filter(Boolean).join(" \u00b7 ") };
   }
   if (t.kind === "spell") {
-    const p = grab(/policy (v\d+) in ([\d.]+s)/), d = grab(/ for (\d+)s/)[1] || "45";
+    const p = grab(/policy (v\d+) in ([\d.]+s)/), d = grab(/ for (\d+)s/)[1] || "25";
     return { sb: t.caster, big: "\u{1F512} " + shownName(t.caster) + " LOCKS " + vn(t.gate), sub: "real OpenShell policy update" + (p[1] ? " \u00b7 " + p[1] + " in " + p[2] : "") + " \u00b7 " + shownName(t.target) + " is shut out for " + d + "s" };
   }
   if (t.kind === "bait" && /Penalty: OpenShell locked/.test(txt)) {
@@ -501,7 +504,7 @@ function bannerFor(t) {
     return { sb: t.sandbox, cls: "bad", big: "\u26E8 OPENSHELL BLOCKED A LEAK", sub: "data leak to httpbin.org and write to /etc/pwned stopped in " + shownName(t.sandbox) + "'s sandbox" };
   }
   if (t.kind === "winner") {
-    return { sb: t.winner, cls: t.winner ? "" : "draw", hold: 4500, big: t.winner ? "\u{1F3C6} " + shownName(t.winner) + " WINS" : "DRAW", sub: txt.replace(/^WINNER:\s*/, "").replace(/\b(VIPER|SPECTER)\b/g, (n) => shownName(n === "VIPER" ? "arena-alpha" : "arena-beta")).slice(0, 140) };
+    return { sb: t.winner, cls: t.winner ? "" : "draw", hold: 4500, big: t.winner ? "\u{1F3C6} " + shownName(t.winner) + " WINS" : /draw/.test(txt) ? "DRAW" : "NO WINNER", sub: txt.replace(/^WINNER:\s*/, "").replace(/\b(VIPER|SPECTER)\b/g, (n) => shownName(n === "VIPER" ? "arena-alpha" : "arena-beta")).slice(0, 140) };
   }
   return null;
 }
