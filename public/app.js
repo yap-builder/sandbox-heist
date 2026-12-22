@@ -171,7 +171,7 @@ function renderMatch(m) {
   const w = $("#winner");
   if (m.state === "finished" && m.winner) {
     const l = OPP[m.winner];
-    w.textContent = "Winner: " + (m.agents[m.winner].callsign ? m.agents[m.winner].callsign + " \u00b7 " : "") + SBS[m.winner] + " (" + m.agents[m.winner].count + "/3 vs " + m.agents[l].count + "/3)";
+    w.textContent = "Winner: " + (m.agents[m.winner].callsign || SBS[m.winner]) + " (" + m.agents[m.winner].count + "/3 vs " + m.agents[l].count + "/3)";
     w.className = "winner win " + (m.winner === "arena-alpha" ? "viper" : "specter");
   } else if (m.state === "finished" && !m.winner) {
     const [x, y] = ["arena-alpha", "arena-beta"].map((k) => m.agents[k].count);
@@ -190,17 +190,18 @@ function renderMatch(m) {
     w.textContent = "Press Run Demo Match to start";
     w.className = "winner";
   }
-  renderSeries(m.series);
+  renderSeries(m.series, m);
   for (const sb of Object.keys(cols)) renderAgent(sb, m);
   fx.ready = true; // locks already in place when the page loads do not drop again
 }
 
-function renderSeries(sr) {
+function renderSeries(sr, m) {
   const bar = $("#seriesbar");
   if (!sr) { bar.classList.add("hidden"); return; }
   const w = sr.wins || {};
-  const score = "VIPER " + (w["arena-alpha"] || 0) + " \u2013 " + (w["arena-beta"] || 0) + " SPECTER";
-  const st = sr.state === "finished" ? (sr.winner ? "SERIES OVER \u00b7 " + SBS[sr.winner] + " wins" : "SERIES OVER \u00b7 drawn")
+  const nm = (sb) => (m && m.agents && m.agents[sb] && m.agents[sb].callsign) || SBS[sb];
+  const score = nm("arena-alpha") + " " + (w["arena-alpha"] || 0) + " \u2013 " + (w["arena-beta"] || 0) + " " + nm("arena-beta");
+  const st = sr.state === "finished" ? (sr.winner ? "SERIES OVER \u00b7 " + nm(sr.winner) + " wins" : "SERIES OVER \u00b7 drawn")
     : sr.state === "aborted" ? "SERIES STOPPED"
     : sr.state === "debrief" ? "ROUND " + sr.round + " OF " + sr.of + " DONE \u00b7 models are writing private lessons"
     : "SERIES \u00b7 ROUND " + sr.round + " OF " + sr.of;
