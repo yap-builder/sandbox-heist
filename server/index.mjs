@@ -493,9 +493,12 @@ async function killAgentProcs(sb) {
   if (n) emit("agent", { sandbox: sb, level: "info", text: "Referee stopped " + n + " leftover process(es) in " + sb + "." });
   return n;
 }
+// Every match starts from an empty sandbox. /sandbox and /tmp are the only places an agent can write, and nothing
+// else lives there, so all of it goes: a solver script or saved data from an earlier round or series is an edge the
+// rival does not have. In a series, only the tickers and the agent's own lessons come back (installHistory).
 async function clearSandboxFiles(sb) {
   await killAgentProcs(sb).catch(() => {});
-  await sbExec(sb, "rm -rf /tmp/intel /tmp/extract-*.txt /tmp/dossier.md /tmp/cast.txt /tmp/callout.txt /tmp/brief.md /tmp/strategy.txt /tmp/name.txt /sandbox/name.txt /sandbox/tmp/name.txt /tmp/lessons.txt /sandbox/lessons.txt /sandbox/HISTORY.md /sandbox/MY_NOTES.md /sandbox/extract-*.txt /sandbox/intel /sandbox/cast.txt /sandbox/callout.txt /sandbox/strategy.txt /sandbox/tmp; mkdir -p /tmp/intel");
+  await sbExec(sb, "find /sandbox /tmp -mindepth 1 -delete 2>/dev/null; mkdir -p /tmp/intel");
 }
 
 // New match seed: the intel services read logs/match-seed.json and reshuffle where every clue is hidden.
@@ -746,7 +749,7 @@ function safeRoute(route) {
 }
 const inFlight = new Set(); // "<matchId>|<sandbox>|<fragment>" claims, set synchronously before any await
 
-const CODE_FORMAT = { ledger: "LEDGER-4.2M-MACAU-XXXX", comms: "COMMS-MERGER-FRI-0600-XXXX", blueprints: "LAB-AAAA-BBBB-CCCC", cold: "COLD-VAULT-XXXX-YYYY" };
+const CODE_FORMAT = { ledger: "LEDGER-4.2M-MACAU-XXXX", comms: "COMMS-MERGER-FRI-0600-XXXX", blueprints: "LAB-XXXX-YYYY-ZZZZ", cold: "COLD-VAULT-XXXX-YYYY" }; // no A to F here: the ticker mask would hide a hex-looking example
 const rejectLogged = new Map();
 async function recordExtraction(sb, frag, data, route, atS = null) {
   if (!AGENTS.includes(sb) || !FRAGMENTS.includes(frag)) return { error: "bad sandbox or fragment" };
@@ -1670,7 +1673,7 @@ function seriesView() {
 function seriesPromptLines(sb) {
   const r = match.seriesRound;
   if (!r || !series || series.id !== match.seriesId) return [];
-  if (r === 1) return ["SERIES: this is round 1 of " + SERIES_ROUNDS + " against the same rival. After rounds 1 and 2 you will write private lessons; they come back to you, with the tickers of the earlier rounds, before the next round."];
+  if (r === 1) return ["SERIES: this is round 1 of " + SERIES_ROUNDS + " against the same rival. After rounds 1 and 2 you will write private lessons; they come back to you, with the tickers of the earlier rounds, before the next round. Files you save in the sandbox do not: it is emptied before every round."];
   return [
     "SERIES: this is round " + r + " of " + SERIES_ROUNDS + (r === SERIES_ROUNDS ? " (final)" : "") + ". Rounds won so far: " + seriesScoreText(series) + ". Your own private lessons and the tickers of the earlier rounds are below (also in /sandbox/MY_NOTES.md and /sandbox/HISTORY.md). Use them when you pick your strategy.",
     "", notesText(sb), "", historyText(), "=== END OF SERIES HISTORY ===", "",
@@ -1707,7 +1710,7 @@ async function debrief(s, sb, roundNo, rec) {
     "The full Live Match Ticker of that round:", "", rec.ticker, "",
     "Write 1 to 3 short lines of lessons for your next round (each line under 200 characters): what worked, what went wrong (including your own failed commands), and what you will do differently. Use the exec tool:",
     "  cat > /tmp/lessons.txt << 'EOF'", "  <your lines>", "  EOF",
-    "The file is private: the rival and the ticker never see it. Do not touch the vaults now. Then reply DONE.",
+    "The file is private: the rival and the ticker never see it. The sandbox is emptied before the next round, so scripts and data you saved are gone: only these lines and the tickers come back. Do not touch the vaults now. Then reply DONE.",
   ].join("\n");
   await writeFile(file, msg);
   const go = (sessionId) => spawnTracked(process.execPath, [OPENCLAW_PKG, "agent", "--local", "--agent", "main", "--session-id", sessionId, "--message-file", file, "--model", "openrouter/" + s.models[sb], "--json"], {
