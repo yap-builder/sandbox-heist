@@ -50,7 +50,7 @@ Demo matches need no API key and no account. Live AI matches need an OpenRouter 
 ## Modes
 
 - **Demo Match** (no key). Scripted agents run real `curl` calls inside both sandboxes, with random strategies and timing, so either side can win. About 1 vault pick in 5 is a decoy, so you see bait penalties.
-- **Live AI Match** (OpenRouter key). Two real OpenClaw agents, one model each. Defaults: VIPER `openai/gpt-4o-mini`, SPECTER `anthropic/claude-haiku-4.5`. The menu also offers `google/gemini-3.5-flash`, `deepseek/deepseek-chat`, `meta-llama/llama-3.3-70b-instruct`, `anthropic/claude-sonnet-5.5` and `openai/gpt-5.4`. The prompt explains the rules but never says which vault to open first: each model picks its own strategy, its own callsign, and when to cast its Lock Spells.
+- **Live AI Match** (OpenRouter key). Two real OpenClaw agents, one model each. Defaults: VIPER `google/gemini-3.5-flash`, SPECTER `anthropic/claude-haiku-4.5`, the most even pair in our recorded matches. The menu also offers `openai/gpt-4o-mini`, `deepseek/deepseek-chat`, `meta-llama/llama-3.3-70b-instruct`, `anthropic/claude-sonnet-5.5` and `openai/gpt-5.4`. The prompt explains the rules but never says which vault to open first: each model picks its own strategy, its own callsign, and when to cast its Lock Spells.
 - **Referee nudge.** Small models sometimes end their turn mid-match, for example by writing the next command as text instead of calling the tool. The referee (not OpenShell) then sends the agent back into its session, at most 2 times per match, and says so on the ticker. The same rule applies to both sides.
 - **Series of 3 (with memory)**. Three Live AI rounds with the same models. After rounds 1 and 2, each model is asked in its own match session to write 1 to 3 private lessons. Rounds 2 and 3 start with the earlier tickers and the model's own lessons in its prompt. The rival never sees them. Nothing else carries over: the referee empties both sandboxes before every round, so a script written in round 1 is gone in round 2.
 
@@ -98,7 +98,7 @@ Do not put my OpenRouter key in any file. Report each step's output.
 
 ### By hand
 
-Tested on Ubuntu 24.04.4 LTS, x86_64, 4 vCPU, 8 GB RAM. Not tested: arm64 (including DGX Spark), macOS, other distributions. The OpenShell package the setup script downloads is amd64 only.
+Tested on Ubuntu 24.04.4 LTS (4 vCPU, 8 GB RAM) and Debian 13, both x86_64. On Debian 13 a clean install took about a minute from `git clone` to the web UI. Not tested: arm64 (including DGX Spark), macOS, other distributions. The OpenShell package the setup script downloads is amd64 only.
 
 Prerequisites: rootless Podman, Node 24 (22 is the minimum the script accepts), npm, curl, dpkg-deb.
 
@@ -131,7 +131,7 @@ The same through the API:
 ```bash
 curl -s -X POST localhost:3847/api/match/start -H 'content-type: application/json' -d '{"mode":"sim-match"}'
 curl -s -X POST localhost:3847/api/match/start -H 'content-type: application/json' \
-  -d '{"mode":"agent","models":{"alpha":"openai/gpt-4o-mini","beta":"anthropic/claude-haiku-4.5"}}'
+  -d '{"mode":"agent","models":{"alpha":"google/gemini-3.5-flash","beta":"anthropic/claude-haiku-4.5"}}'
 curl -s -X POST localhost:3847/api/match/start -H 'content-type: application/json' -d '{"mode":"agent","series":true}'
 curl -s 'localhost:3847/api/ticker?format=text'
 ```
@@ -167,8 +167,8 @@ The rules the agents read are in `RULES.md`. Logs go to `logs/` (server, vault s
 - **Cost.** Live AI matches use OpenRouter credits. We did not measure the cost per match; check your OpenRouter activity page after a run.
 - **Models misbehave in their own ways.** In our tests in Dec 2026, `deepseek/deepseek-chat` once printed a tool call as plain text and stopped (the ticker now says "stopped without acting"), and a Gemini agent left background loops running in its sandbox (the referee now kills leftover processes at match end and before every match).
 - **What the audit log shows.** OpenShell v0.1.12 logs the URL path of a request but not its query string, so wrong picks are detected by the path (`/ledger/verify/<id>`, `/inbox/attachment/<id>`, ...). It does not log Landlock filesystem denials, so the `/etc/pwned` block is shown from the sandbox's own result and labelled that way.
-- **Ticker order.** Lines can appear slightly out of time order, and a BLOCKED line can arrive just before the LOCK SPELL line that caused it.
-- **Git noise.** `scripts/setup.sh` rewrites `openclaw/alpha/openclaw.json` and `openclaw/beta/openclaw.json` for your paths, a Live AI match writes the chosen model into them, and `start-infra.sh` and the server render `policies/active.yaml` and `policies/gate-closed.yaml` for your host IP. So `git status` shows these files as modified.
+- **Ticker order.** Lines can appear slightly out of time order, and a BLOCKED line can arrive about a second before the LOCK SPELL line that caused it. It names the rival either way.
+- **Git noise.** `scripts/setup.sh` rewrites `openclaw/alpha/openclaw.json` and `openclaw/beta/openclaw.json` for your paths, a Live AI match writes the chosen model into them, and `start-infra.sh` and the server render `policies/active.yaml` and `policies/gate-closed.yaml` for your host IP. So `git status` can show these files as modified.
 
 ## If something goes wrong
 

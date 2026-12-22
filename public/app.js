@@ -41,7 +41,7 @@ for (const col of document.querySelectorAll(".col")) {
   $(".trap", col).onclick = () => trap(sb);
   $(".model", col).onchange = (e) => { state.picked[sb] = e.target.value; };
   cols[sb] = col;
-  setAvatar(sb, null, null);
+  setAvatar(sb, null, null, "NO NAME YET");
 }
 
 function notice(text, bad) {
@@ -133,7 +133,7 @@ function renderGate(m) {
       const pill = $("#gpill-" + k);
       const ready = !!(m.gateReady && m.gateReady[k]);
       pill.classList.toggle("ready", ready);
-      $("b", pill).textContent = shownName(sb);
+      $("b", pill).textContent = m.agents[sb].callsign || SBS[sb] + " side";
       $(".gstat", pill).textContent = ready ? "READY" : "BOOTING...";
     }
   }
@@ -218,9 +218,9 @@ function renderAgent(sb, m) {
   $("#score-" + sb).textContent = a.count;
   $("#meta-" + sb).textContent = "Lock Spells: " + a.spells + (a.spellsCast ? " (used " + a.spellsCast + ")" : "");
   $(".version", col).textContent = "OpenShell v" + (a.policyVersion ?? "?");
-  setAvatar(sb, a.callsign, m.mode === "agent" ? a.model : m.mode === "sim-match" && a.callsign ? "scripted demo" : null);
+  setAvatar(sb, a.callsign, m.mode === "agent" ? a.model : m.mode === "sim-match" && a.callsign ? "scripted demo" : null, m.phase === "gate" ? "PICKING A NAME..." : m.phase === "countdown" || m.phase === "running" || m.phase === "finished" ? null : "NO NAME YET");
   const strat = $(".strategy", col);
-  if (m.mode === "agent") strat.textContent = a.strategy ? "Strategy: " + a.strategy : (m.phase === "gate" || m.phase === "countdown" ? "Strategy: booting at the gate..." : "Strategy: model decides");
+  if (m.mode === "agent") strat.textContent = a.strategy ? "Strategy: " + a.strategy.replace(/\b(VIPER|SPECTER)\b/g, (n) => shownName(n === "VIPER" ? "arena-alpha" : "arena-beta")) : (m.phase === "gate" || m.phase === "countdown" ? "Strategy: booting at the gate..." : "Strategy: model decides");
   else if (m.mode === "sim-match" && a.strategy) strat.textContent = "Strategy: " + a.strategy;
   else strat.textContent = "Strategy: chosen at start";
   strat.title = strat.textContent;
@@ -451,10 +451,10 @@ function liftGateNow() {
 
 // ---------- Callsign + avatar: the model names itself at the gate; the avatar is drawn from that name ----------
 function nameHash(t) { let h = 2166136261; for (const ch of t) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
-function avatarSVG(name, sb) {
+function avatarSVG(name, sb, unnamed) {
   const h = nameHash(name || SBS[sb]), hue = h % 360, hue2 = (hue + 40 + (h >> 9) % 80) % 360;
   const words = (name || SBS[sb]).split(" ").filter(Boolean);
-  const ini = esc((words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase());
+  const ini = unnamed ? "?" : esc((words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase());
   const ring = sb === "arena-alpha" ? "var(--viper)" : "var(--specter)";
   // a mirrored 5x3 pixel pattern from the name, behind the initials
   let cells = "";
@@ -467,18 +467,19 @@ function avatarSVG(name, sb) {
     '<circle cx="30" cy="30" r="28" fill="none" stroke="' + ring + '" stroke-width="3"/>' +
     '<text x="30" y="37" text-anchor="middle" font-size="19" font-weight="900" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" style="paint-order:stroke" stroke="rgba(0,0,0,.35)" stroke-width="3">' + ini + '</text></svg>';
 }
-function setAvatar(sb, callsign, model) {
-  const key = (callsign || "") + "|" + (model || "");
+// Before a model has picked its callsign the big label says so. VIPER and SPECTER are the two sides, not names; they
+// stay as the small line. A model that never picks one plays under its side's name.
+function setAvatar(sb, callsign, model, waiting) {
+  const key = (callsign || "") + "|" + (model || "") + "|" + (waiting || "");
   if (avKey[sb] === key) return;
   const fresh = avKey[sb] !== undefined && callsign && !String(avKey[sb]).startsWith(callsign + "|");
   avKey[sb] = key;
-  const col = cols[sb], svg = avatarSVG(callsign, sb);
-  const sub = callsign ? SBS[sb] + (model ? " \u00b7 " + model : "") : (model || "");
+  const col = cols[sb], svg = avatarSVG(callsign, sb, !callsign && waiting), big = callsign || waiting || SBS[sb];
+  const sub = (callsign || waiting ? SBS[sb] + (callsign ? "" : " side") : "") + (model ? (callsign || waiting ? " \u00b7 " : "") + model : "");
   $(".avatar", col).innerHTML = svg;
-  $(".agentname", col).textContent = callsign || SBS[sb];
+  for (const el of [$(".agentname", col), $("#sname-" + sb)]) { el.textContent = big; el.classList.toggle("unnamed", !callsign && !!waiting); }
   $(".agentsub", col).textContent = sub;
   $("#av-" + sb).innerHTML = svg;
-  $("#sname-" + sb).textContent = callsign || SBS[sb];
   $("#ssub-" + sb).textContent = sub;
   if (fresh && !fxOff()) for (const el of [$(".avatar", col), $("#av-" + sb)]) el.animate([{ transform: "scale(.4) rotate(-20deg)", opacity: 0 }, { transform: "scale(1.15)", opacity: 1, offset: 0.6 }, { transform: "scale(1)" }], { duration: 650, easing: "ease-out" });
 }

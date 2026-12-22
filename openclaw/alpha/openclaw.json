@@ -16,7 +16,7 @@
   "agents": {
     "defaults": {
       "model": {
-        "primary": "openrouter/openai/gpt-4o-mini"
+        "primary": "openrouter/google/gemini-3.5-flash"
       },
       "sandbox": {
         "mode": "all",

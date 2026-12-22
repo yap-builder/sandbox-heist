@@ -109,7 +109,7 @@ for side in alpha beta; do
   if [ ! -d "$ADIR/extensions/openshell" ] && [ -d "$RUNTIME/openclaw/node_modules/@openclaw/openshell-sandbox" ]; then
     cp -r "$RUNTIME/openclaw/node_modules/@openclaw/openshell-sandbox" "$ADIR/extensions/openshell"
   fi
-  DEFAULT_MODEL="openrouter/openai/gpt-4o-mini"
+  DEFAULT_MODEL="openrouter/google/gemini-3.5-flash"
   [ "$side" = "beta" ] && DEFAULT_MODEL="openrouter/anthropic/claude-haiku-4.5"
   cat > "$ADIR/openclaw.json" << JSON
 {
@@ -151,6 +151,8 @@ cat << DONE
 Setup complete! Next steps:
   1. Start Podman socket, OpenShell gateway (push mode), intel services, and sandboxes:
        OPENSHELL_SMOKE_DIR="$RUNTIME" "$ROOT/scripts/start-infra.sh"
-  2. Start the Sandbox Heist web UI (http://127.0.0.1:3847):
+  2. Start the Sandbox Heist web UI (http://127.0.0.1:3847). Demo matches need no key:
+       OPENSHELL_SMOKE_DIR="$RUNTIME" "$ROOT/scripts/start-server.sh"
+     Only for Live AI matches, start it with an OpenRouter key instead:
        OPENROUTER_API_KEY="your-key" OPENSHELL_SMOKE_DIR="$RUNTIME" "$ROOT/scripts/start-server.sh"
 DONE

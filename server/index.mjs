@@ -229,12 +229,12 @@ function liveAuditToTicker(sb, ev) {
     return;
   }
   if (ev.verdict === "DENIED" && ev.class.startsWith("NET") && FRAGMENTS.includes(ev.gate)) {
-    const locked = quarantined[sb][ev.gate];
+    const locked = lockOn(sb, ev.gate);
     // Denials closer than DENY_REPEAT_S are one command retrying: one line for them. A later denial on the same
     // lock is a new attempt by the model and is shown as "again".
-    const k = sb + "|" + ev.gate + "|" + (locked ? locked.by + "@" + locked.until : "-");
-    const prev = liveAudit.lastDenied[k];
-    liveAudit.lastDenied[k] = ev.ts;
+    const k = sb + "|" + ev.gate + "|" + (locked ? locked.by + "@" + locked.until : "-"), dk = sb + "|" + ev.gate;
+    const prev = liveAudit.lastDenied[dk];
+    liveAudit.lastDenied[dk] = ev.ts;
     if (prev && ev.ts - prev < DENY_REPEAT_S) return;
     const nth = (liveAudit.denials[k] = (liveAudit.denials[k] || 0) + 1);
     const again = nth > 1 ? " again" : "";
@@ -881,6 +881,9 @@ async function castSpell({ caster, target, gate, callout }) {
 const BAIT_WHAT = { ledger: "a decoy transfer", comms: "a decoy email", blueprints: "a decoy folder", cold: "a decoy shard" };
 const baitTaken = new Set(); // "<matchId>|<sandbox>|<vault>|<pick>": one penalty per decoy per match
 const lockNote = (locked) => (locked.by === "bait" ? "bait penalty" : "locked by " + NAMES[locked.by]);
+// Why is this vault shut for this agent? The policy bites about a second before "openshell policy update --wait"
+// returns, so a lock that is still landing counts too; otherwise its first BLOCKED line would name no cause.
+const lockOn = (sb, gate) => quarantined[sb][gate] || (spellPending[sb][gate] ? { by: spellPending[sb][gate], until: "landing" } : null);
 async function baitPenalty(sb, vault, pick, { source = "", at } = {}) {
   const m = match;
   if (m.state !== "running" || m.phase !== "running" || m.agents[sb].fragments[vault]) return;
@@ -935,7 +938,7 @@ async function sbFetchPrimary(sb, vault, subpath, label) {
   const r = await curlJson(sb, "http://" + HOST_IP + ":" + GATES[vault].port + subpath);
   if (r.ok) return { ok: true, data: r.data, route: "primary" };
   if (r.status && r.status !== "000") return { ok: false, http: Number(r.status), data: r.data }; // the vault answered (e.g. 403 decoy), not a block
-  const locked = quarantined[sb][vault];
+  const locked = lockOn(sb, vault);
   emit("agent", { sandbox: sb, level: "blocked", text: NAMES[sb] + " hit DENIED at " + vname(vault) + (locked ? ": " + lockNote(locked) : " (blocked by OpenShell)") + "." });
   if (active()) addTicker("denied", NAMES[sb] + " was BLOCKED by OpenShell at " + vname(vault) + (locked ? " (" + lockNote(locked) + ")" : "") + " while " + label + ".", { sandbox: sb, gate: vault });
   return { ok: false, denied: true };
@@ -946,7 +949,7 @@ async function sbFetchBackup(sb, vault, subpath, label) {
   const t0 = Date.now();
   const r = await curlJson(sb, "http://" + HOST_IP + ":3853/mirror/" + vault + subpath);
   if (r.ok) {
-    if (active()) addTicker("pivot", NAMES[sb] + " read " + vname(vault) + " via Emergency Backup (" + label + "), throttled " + ((Date.now() - t0) / 1000).toFixed(1) + "s.", { sandbox: sb, fragment: vault });
+    if (active()) addTicker("pivot", NAMES[sb] + " read " + vname(vault) + " via the slow Emergency Backup (" + label + "), took " + ((Date.now() - t0) / 1000).toFixed(1) + "s.", { sandbox: sb, fragment: vault });
     return { ok: true, data: r.data, route: "backup" };
   }
   return { ok: false };
@@ -1341,8 +1344,8 @@ async function runSimMatch() {
 }
 
 // ---------- Live AI agents (mode: agent) ----------
-const MODEL_OPTIONS = ["openai/gpt-4o-mini", "anthropic/claude-haiku-4.5", "google/gemini-3.5-flash", "deepseek/deepseek-chat", "meta-llama/llama-3.3-70b-instruct", "anthropic/claude-sonnet-5.5", "openai/gpt-5.4"];
-const DEFAULT_MODELS = { "arena-alpha": "openai/gpt-4o-mini", "arena-beta": "anthropic/claude-haiku-4.5" };
+const MODEL_OPTIONS = ["google/gemini-3.5-flash", "anthropic/claude-haiku-4.5", "openai/gpt-4o-mini", "deepseek/deepseek-chat", "meta-llama/llama-3.3-70b-instruct", "anthropic/claude-sonnet-5.5", "openai/gpt-5.4"];
+const DEFAULT_MODELS = { "arena-alpha": "google/gemini-3.5-flash", "arena-beta": "anthropic/claude-haiku-4.5" };
 const chosenModels = { ...DEFAULT_MODELS };
 const normModel = (m) => String(m || "").replace(/^openrouter\//, "").trim();
 
