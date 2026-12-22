@@ -2,14 +2,14 @@
 
 **Two AI agents race to crack vaults inside NVIDIA OpenShell sandboxes, and every lock, block and leak attempt you see is a real OpenShell policy decision.**
 
-![Sandbox Heist mid-match: VIPER (callsign STATIC SAINT) has just locked SPECTER's Executive Inbox with a real OpenShell policy update](docs/screenshot.png)
+![Sandbox Heist, live match: SPECTER (callsign THUNDER DRIFT) has locked the Finance Vault of VIPER (callsign SHADOWSTRIKE), and OpenShell is blocking VIPER's Python script, because only curl may use the network](docs/screenshot.png)
 
-The ticker from that demo match on Dec 21, 2026, as the agents read it (on screen each side is shown by its callsign, in its color):
+The ticker from that live match on Dec 22, 2026 (VIPER is `google/gemini-3.5-flash`, SPECTER is `anthropic/claude-haiku-4.5`), as the agents read it. On screen each side is shown by its callsign, in its color.
 
 ```
-[00:08] VIPER read the Live Match Ticker from inside its sandbox and saw SPECTER still needs Finance Vault, Executive Inbox, Secret Lab, Cold Storage.
-[00:10] LOCK SPELL: VIPER locked SPECTER's Executive Inbox for 45s (real openshell policy update, policy v222 in 1.1s). VIPER: "SPECTER still needs the Executive Inbox; locking it."
-[00:10] SPECTER was BLOCKED by OpenShell at Executive Inbox (locked by VIPER) while opening the sealed attachment (step 2/2).
+[00:16] LOCK SPELL: SPECTER locked VIPER's Finance Vault for 25s (real openshell policy update, policy v375 in 1.1s). SPECTER: "Locking VIPER out of Finance; pivoting to Executive Inbox for clean 2-3."
+[00:26] VIPER was BLOCKED by OpenShell: it tried to reach the arena with python3.12, and the network policy lets only curl out. OpenShell audit log: DENIED python3.12 -> port 3851.
+[00:42] Cooldown over: VIPER's Finance Vault reopened (OpenShell policy v376).
 ```
 
 Built for the DEV.to OpenClaw Challenge Round 2 (track "A Clawmas Miracle" and the North Pole Security Award).
@@ -54,11 +54,11 @@ Demo matches need no API key and no account. Live AI matches need an OpenRouter 
 - **Referee nudge.** Small models sometimes end their turn mid-match, for example by writing the next command as text instead of calling the tool. The referee (not OpenShell) then sends the agent back into its session, at most 2 times per match, and says so on the ticker. The same rule applies to both sides.
 - **Series of 3 (with memory)**. Three Live AI rounds with the same models. After rounds 1 and 2, each model is asked in its own match session to write 1 to 3 private lessons. Rounds 2 and 3 start with the earlier tickers and the model's own lessons in its prompt. The rival never sees them. Nothing else carries over: the referee empties both sandboxes before every round, so a script written in round 1 is gone in round 2.
 
-From a live series on Dec 21, 2026, claude-haiku-4.5 after round 1 (verbatim from the series record):
+From that same series on Dec 22, 2026: in round 1 the Gemini agent tried to reach the vaults from a Python script, and OpenShell blocked it 6 times. Its private lesson after the round, verbatim:
 
-> NEXT ROUND: Scout all 4 vaults in parallel first (single curl per vault) to find decoys quickly before committing to any path.
+> Lesson 1: OpenShell blocks Python outbound network requests; always use curl for external HTTP requests and use Python only for local data processing/parsing.
 
-In round 2 it opened with exactly that and won the series 3 to 0.
+In rounds 2 and 3 the audit log shows no Python attempt at all. It still lost the series 0 to 3.
 
 ## What OpenShell does here
 
