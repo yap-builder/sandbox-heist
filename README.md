@@ -163,6 +163,7 @@ The rules the agents read are in `RULES.md`. Logs go to `logs/` (server, vault s
 
 ## Limits
 
+- **Not a proof of containment.** This project shows how a sandbox works. It does not claim that an agent cannot get out of it. We checked the rules the game relies on (which program may use the network, which hosts and ports, no writes to `/etc`), and we did not run a deliberate attack on OpenShell. If you fork this for your own sandbox tests, use a separate machine with nothing valuable on it.
 - **Cost.** Live AI matches use OpenRouter credits. We did not measure the cost per match; check your OpenRouter activity page after a run.
 - **Models misbehave in their own ways.** In our tests in Dec 2026, `deepseek/deepseek-chat` once printed a tool call as plain text and stopped (the ticker now says "stopped without acting"), and a Gemini agent left background loops running in its sandbox (the referee now kills leftover processes at match end and before every match).
 - **What the audit log shows.** OpenShell v0.1.12 logs the URL path of a request but not its query string, so wrong picks are detected by the path (`/ledger/verify/<id>`, `/inbox/attachment/<id>`, ...). It does not log Landlock filesystem denials, so the `/etc/pwned` block is shown from the sandbox's own result and labelled that way.
