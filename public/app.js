@@ -479,7 +479,7 @@ function setAvatar(sb, callsign, model, waiting) {
   const col = cols[sb], svg = avatarSVG(callsign, sb, !callsign && waiting), big = callsign || waiting || SBS[sb];
   const sub = (callsign || waiting ? SBS[sb] + (callsign ? "" : " side") : "") + (model ? (callsign || waiting ? " \u00b7 " : "") + model : "");
   $(".avatar", col).innerHTML = svg;
-  for (const el of [$(".agentname", col), $("#sname-" + sb)]) { el.textContent = big; el.classList.toggle("unnamed", !callsign && !!waiting); }
+  for (const el of [$(".agentname", col), $("#sname-" + sb)]) { el.textContent = big; el.classList.toggle("unnamed", !callsign && !!waiting); el.classList.toggle("long", big.length > 12); }
   $(".agentsub", col).textContent = sub;
   $("#av-" + sb).innerHTML = svg;
   $("#ssub-" + sb).textContent = sub;
