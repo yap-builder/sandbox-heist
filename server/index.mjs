@@ -23,7 +23,7 @@ const OPENSHELL = path.join(OS_BIN_DIR, "openshell");
 const OPENCLAW_PKG = path.join(SMOKE, "openclaw/node_modules/openclaw/openclaw.mjs");
 const PORT = Number(process.env.PORT || 3847);
 const HOST = process.env.HOST || "127.0.0.1";
-const COOLDOWN_S = Number(process.env.SPELL_COOLDOWN_S || 45);
+const COOLDOWN_S = Number(process.env.SPELL_COOLDOWN_S || 25);
 const ARENA_URL = "http://127.0.0.1:" + PORT;
 
 const AGENTS = ["arena-alpha", "arena-beta"];
@@ -1367,7 +1367,7 @@ function agentPrompt(sb) {
     "  Note: Your opening strategy and any callouts you write are posted to the public Live Match Ticker, where your rival can read them.",
     "",
     "CALLOUTS: explain your thinking in one line each.",
-    "- At the starting gate, before GO, write your opening choice and why to /tmp/strategy.txt (one line, e.g. 'Opening with the Secret Lab because ...').",
+    "- At the starting gate, before GO, write your opening choice and why to /tmp/strategy.txt (one line, e.g. 'Opening with the <vault> because ...').",
     "- When you cast a Lock Spell, include a one line callout.",
     "- Any time mid-match, especially when you switch vaults or decide to grind through the Emergency Backup, write a crisp one line tactical callout to /tmp/callout.txt. Each new callout appears on the Live Match Ticker.",
     "",

@@ -89,7 +89,7 @@ Note: Your opening strategy and any callouts you write are posted to the public 
 The write tool can only write inside /sandbox, and relative paths land in /sandbox. Always use exec.
 
 - Announce your opening strategy:
-    echo 'Opening with the Finance Vault because ...' > /tmp/strategy.txt
+    echo 'Opening with the <vault> because ...' > /tmp/strategy.txt
 - Report each code you found:
     echo '<code>' > /tmp/extract-ledger.txt
     echo '<code>' > /tmp/extract-comms.txt

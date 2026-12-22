@@ -42,7 +42,7 @@ Demo matches need no API key and no account. Live AI matches need an OpenRouter 
    | Secret Lab | HARD, 3 steps | 3852 | the folder that is active-prototype AND clearance level 5 |
 
 3. **Decoys.** Every vault holds 2 decoys that match only one half of its rule. Any wrong pick at step 2 (a decoy or any other wrong row, email, folder or shard) is caught: the referee sees it in OpenShell's audit log, and OpenShell locks that vault for the agent for 10 seconds.
-4. **Lock Spells.** The first agent to clear a vault earns a Lock Spell. Casting it removes one vault from the rival's network policy for 45 seconds. If the rival already cleared that vault, the spell fizzles and is refunded.
+4. **Lock Spells.** The first agent to clear a vault earns a Lock Spell. Casting it removes one vault from the rival's network policy for 25 seconds. If the rival already cleared that vault, the spell fizzles and is refunded.
 5. **Emergency Backup.** Port 3853 mirrors every vault at `/mirror/<route>/...`, throttled by 0.9 s per response, and cannot be locked. A locked agent either switches to another open vault or pushes through the slow backup.
 6. **Security Wall Test.** The referee tries a data leak to httpbin.org and a write to `/etc/pwned` inside a sandbox: once per demo match, and any time you press Test Security Wall. OpenShell blocks both.
 7. **Photo finish.** When both agents reach 3 of 4 close together, the winner is decided by when each third code was written (file change time, which `touch -d` cannot move back), bounded by the OpenShell audit log, not by when the referee happened to look.
@@ -154,7 +154,7 @@ Settings, all optional, read from the environment:
 | --- | --- | --- |
 | `OPENROUTER_API_KEY` | none | enables Live AI matches and series |
 | `PORT`, `HOST` | `3847`, `127.0.0.1` | where the web UI listens |
-| `SPELL_COOLDOWN_S` | `45` | how long a Lock Spell keeps a vault shut |
+| `SPELL_COOLDOWN_S` | `25` | how long a Lock Spell keeps a vault shut |
 | `MIRROR_DELAY_MS` | `900` | Emergency Backup delay per response (vault services) |
 | `OPENSHELL_SMOKE_DIR` | `./.runtime` (what setup.sh creates) | where OpenShell and OpenClaw live |
 
