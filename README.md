@@ -90,7 +90,7 @@ What this repo adds on top: the referee (`server/index.mjs`) that turns policy u
 Paste this to a coding agent that has a shell on the target machine:
 
 ```
-Install Sandbox Heist from https://github.com/yap-builder/yap-builder-quarantine-arena on this Ubuntu 24.04 x86_64 machine.
+Install Sandbox Heist from https://github.com/yap-builder/sandbox-heist on this Ubuntu 24.04 x86_64 machine.
 Prerequisites: rootless Podman (with /etc/subuid and /etc/subgid entries for this user), Node 24, npm, curl, dpkg-deb. Ask me before installing any system package.
 Then run, from the repo: scripts/setup.sh, scripts/start-infra.sh, scripts/start-server.sh.
 Check: curl -s http://127.0.0.1:3847/api/status shows the gateway connected and both sandboxes in phase Ready, and a POST to /api/match/start with {"mode":"sim-match"} finishes with a WINNER line in GET /api/ticker?format=text.
@@ -104,7 +104,7 @@ Tested on Ubuntu 24.04.4 LTS (4 vCPU, 8 GB RAM) and Debian 13, both x86_64. On D
 Prerequisites: rootless Podman, Node 24 (22 is the minimum the script accepts), npm, curl, dpkg-deb.
 
 ```bash
-git clone https://github.com/yap-builder/yap-builder-quarantine-arena sandbox-heist
+git clone https://github.com/yap-builder/sandbox-heist
 cd sandbox-heist
 scripts/setup.sh          # OpenShell v0.1.12, local mTLS certs and OpenClaw in ./.runtime; registers the gateway in ~/.config/openshell; writes openclaw/*/
 scripts/start-infra.sh    # Podman socket, OpenShell gateway (push mode), vault services 3850-3854, sandboxes arena-alpha and arena-beta
