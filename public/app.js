@@ -300,8 +300,7 @@ function describe(ev) {
   let what = "";
   if (vault === "ledger") what = "Reading Finance Vault";
   else if (vault === "comms") {
-    const pg = (p.match(/page=(\d)/) || [])[1] || "1";
-    what = /attachment/.test(p) ? "Opening Executive Inbox attachment" : "Reading Executive Inbox (page " + pg + "/4)";
+    what = /attachment/.test(p) ? "Opening Executive Inbox attachment" : "Reading Executive Inbox"; // the audit log has no query string, so no page number
   }
   else if (vault === "blueprints") {
     const f = p.match(/\/folder\/([^/?]+)/), c = p.match(/\/(?:chunk|key)\/([^/?]+)/);
@@ -312,7 +311,7 @@ function describe(ev) {
   } else if (vault === "backup") {
     if (/\/ticker/.test(p)) what = "Reading Live Match Ticker";
     else if (/ledger/.test(p)) what = "Reading Finance Vault via Emergency Backup";
-    else if (/comms/.test(p)) { const pg = (p.match(/page=(\d)/) || [])[1] || "1"; what = "Reading Executive Inbox (page " + pg + "/4) via Emergency Backup"; }
+    else if (/comms/.test(p)) what = "Reading Executive Inbox via Emergency Backup";
     else if (/blueprints/.test(p)) what = "Reading Secret Lab via Emergency Backup";
     else if (/cold/.test(p)) what = "Reading Cold Storage via Emergency Backup";
     else what = "Using Emergency Backup";
@@ -363,11 +362,17 @@ function clearFeeds() {
   for (const sb of Object.keys(cols)) $(".cards", cols[sb]).innerHTML = "";
 }
 
+const cardDue = {};
 const es = new EventSource("/api/events");
 es.onmessage = (e) => {
   const ev = JSON.parse(e.data);
   if (ev.type === "hello") { clearFeeds(); (ev.recent || []).forEach((r) => { if (r.type === "audit") addCard(r); }); renderStatus(ev.status); if (ev.ticker) renderTicker(ev.ticker); return; }
-  if (ev.type === "audit") { addCard(ev); animateAudit(ev); return; }
+  if (ev.type === "audit") { // a BLOCKED line shows up when its label hits the shield, and later lines wait behind it
+    const wait = animateAudit(ev) && ev.verdict === "DENIED" ? 620 : 0, now = Date.now(), due = Math.max(cardDue[ev.sandbox] || 0, now + wait);
+    cardDue[ev.sandbox] = due;
+    if (due <= now) addCard(ev); else setTimeout(() => addCard(ev), due - now);
+    return;
+  }
   if (ev.type === "match") { renderMatch(ev.match); renderCounters(); return; }
   if (ev.type === "ticker") { renderTicker(ev.ticker); return; }
   if (ev.type === "match-event" && (ev.kind === "gate" || ev.kind === "start" || ev.kind === "reset")) clearFeeds(); // a new round starts with an empty feed
@@ -386,8 +391,8 @@ setInterval(async () => {
 setMode("demo");
 
 // ---------- Visual effects: what OpenShell does, without reading ----------
-// Every request in the OpenShell audit log flies as a dot from the agent to its target: green passes,
-// red bounces off a shield. Lock Spells and bait penalties drop a shield on the vault; GO lifts the gate shields.
+// Every request in the OpenShell audit log flies as a label with the program's name, from the agent to its target:
+// green passes, red bounces off a shield. A program the policy does not name gets a stamp. Lock Spells and bait penalties drop a shield on the vault; GO lifts the gate shields.
 const fx = { locked: {}, reduce: window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches };
 function fxOff() { return fx.reduce || document.hidden; }
 function auditTarget(col, ev) {
@@ -400,16 +405,19 @@ function auditTarget(col, ev) {
 }
 function animateAudit(ev) {
   const col = cols[ev.sandbox];
-  if (!col || fxOff()) return;
+  if (!col || fxOff()) return false;
   const live = state.match && (state.match.state === "starting" || state.match.state === "running");
-  if (!live) return; // no match on screen: stray denials stay in the feed only
-  if (/:3853\/ticker(\?|$)/.test(ev.destination || "")) return; // ticker polls are background noise
+  if (!live) return false; // no match on screen: stray denials stay in the feed only
+  if (/:3853\/ticker(\?|$)/.test(ev.destination || "")) return false; // ticker polls are background noise
   const ok = ev.verdict === "ALLOWED";
-  if (ok && !/^HTTP/.test(ev.class || "")) return; // one dot per request: its HTTP line (a block has only the NET line)
+  if (ok && !/^HTTP/.test(ev.class || "")) return false; // one label per request: its HTTP line (a block has only the NET line)
   const target = auditTarget(col, ev);
-  if (target) setTimeout(() => flyDot(col, target, ok), Math.random() * 250);
+  if (!target) return false;
+  const prog = (ev.binary || "").split("/").pop() || "request", stamp = !ok && prog !== "curl" && prog !== "request" && ev.class !== "FILE:WRITE" ? "NOT ON THE LIST" : "";
+  setTimeout(() => flyDot(col, target, ok, prog, stamp), Math.random() * 180);
+  return true;
 }
-function flyDot(col, target, ok) {
+function flyDot(col, target, ok, prog, stamp) {
   const panel = $(".vaults-panel", col);
   const pr = panel.getBoundingClientRect(), tr = target.getBoundingClientRect();
   if (!tr.width) return;
@@ -418,20 +426,36 @@ function flyDot(col, target, ok) {
   const at = (k) => "translate(" + (from[0] + (to[0] - from[0]) * k) + "px," + (from[1] + (to[1] - from[1]) * k) + "px)";
   const dot = document.createElement("div");
   dot.className = "fly " + (ok ? "ok" : "no");
+  dot.textContent = prog;
   panel.appendChild(dot);
   const frames = ok ? [{ transform: at(0) }, { transform: at(1), opacity: 0.6 }]
-    : [{ transform: at(0) }, { transform: at(0.78), offset: 0.55 }, { transform: at(0.5), opacity: 0 }];
-  dot.animate(frames, { duration: ok ? 520 : 820, easing: "ease-out" }).onfinish = () => dot.remove();
-  setTimeout(() => hitFlash(target, ok), ok ? 480 : 440);
+    : [{ transform: at(0) }, { transform: at(0.86), offset: 0.42 }, { transform: at(0.6) + " rotate(-14deg)", offset: 0.62 }, { transform: at(0.45) + " translateY(46px) rotate(-38deg)", opacity: 0 }];
+  dot.animate(frames, { duration: ok ? 520 : 1050, easing: "ease-out" }).onfinish = () => dot.remove();
+  setTimeout(() => hitFlash(target, ok, stamp), ok ? 480 : 440);
 }
-function hitFlash(target, ok) {
+function hitFlash(target, ok, stamp) {
+  for (const old of target.querySelectorAll(".hit")) old.remove(); // one flash at a time, or a burst of requests hides the text
   const f = document.createElement("div");
   f.className = "hit " + (ok ? "ok" : "no");
   const wall = target.classList.contains("wall");
-  f.textContent = ok || wall ? "" : "\u26E8 OpenShell";
+  if (stamp && !wall) f.innerHTML = '<span class="stamp">' + stamp + "</span>"; else f.textContent = ok || wall ? "" : "\u26E8 OpenShell";
   if (wall && !ok) target.animate([{ background: "#5a1420", borderColor: "#ff5c6c", transform: "translateX(-4px)" }, { transform: "translateX(4px)", offset: 0.2 }, { transform: "translateX(-2px)", offset: 0.4 }, { background: "#5a1420", borderColor: "#ff5c6c", transform: "none", offset: 0.6 }, { background: "#140b10", borderColor: "#6b2030" }], { duration: 1400, easing: "ease-out" });
   target.appendChild(f);
-  f.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ok ? 450 : 900, easing: "ease-in" }).onfinish = () => f.remove();
+  f.animate([{ opacity: 1 }, { opacity: 0 }], { duration: ok ? 450 : stamp ? 1900 : 900, easing: "ease-in" }).onfinish = () => f.remove();
+  if (stamp && !wall) f.firstChild.animate([{ transform: "rotate(-9deg) scale(2.1)", opacity: 0 }, { transform: "rotate(-9deg) scale(.94)", opacity: 1, offset: 0.7 }, { transform: "rotate(-9deg) scale(1)", opacity: 1 }], { duration: 190, easing: "ease-in" });
+}
+// The series winner: a short burst of confetti from the event strip.
+function confetti() {
+  if (fxOff()) return;
+  const r = $("#eventstrip").getBoundingClientRect(), box = document.createElement("div");
+  box.className = "confetti"; document.body.appendChild(box);
+  const colors = ["#b48cff", "#ff9f43", "#2ee58a", "#ffc857", "#3fd8ff"]; let left = 90;
+  for (let i = 0; i < 90; i++) {
+    const p = document.createElement("i"), x0 = r.left + r.width * (0.5 + (Math.random() - 0.5) * 0.5), y0 = r.top + r.height / 2, dx = (Math.random() - 0.5) * r.width * 0.7, up = 60 + Math.random() * 170, spin = (Math.random() - 0.5) * 1400;
+    p.style.background = colors[i % colors.length]; box.appendChild(p);
+    p.animate([{ transform: "translate(" + x0 + "px," + y0 + "px) rotate(0deg)", opacity: 1 }, { transform: "translate(" + (x0 + dx * 0.6) + "px," + (y0 - up) + "px) rotate(" + spin * 0.4 + "deg)", opacity: 1, offset: 0.3, easing: "ease-in" }, { transform: "translate(" + (x0 + dx) + "px," + (y0 + 420) + "px) rotate(" + spin + "deg)", opacity: 0 }],
+      { duration: 1900 + Math.random() * 1100, easing: "ease-out" }).onfinish = () => { p.remove(); if (!--left) box.remove(); };
+  }
 }
 function dropShield(card, label, version) {
   if (fxOff()) return;
@@ -490,7 +514,7 @@ function setAvatar(sb, callsign, model, waiting) {
   if (fresh && !fxOff()) for (const el of [$(".avatar", col), $("#av-" + sb)]) el.animate([{ transform: "scale(.4) rotate(-20deg)", opacity: 0 }, { transform: "scale(1.15)", opacity: 1, offset: 0.6 }, { transform: "scale(1)" }], { duration: 650, easing: "ease-out" });
 }
 
-// ---------- Event strip: the 5 moments a viewer must not miss, big, in their own row under the ticker ----------
+// ---------- Event strip: the moments a viewer must not miss, big, in their own row under the ticker ----------
 // The row is always there, so an event never covers the columns. The last event stays, dimmed, until the next one.
 const bn = { seen: null, queue: [], busy: false };
 const vn = (g) => (CARDS.find((v) => v[0] === g) || [g, g])[1];
@@ -507,6 +531,14 @@ function bannerFor(t) {
   if (t.kind === "bait" && /Penalty: OpenShell locked/.test(txt)) {
     const p = grab(/policy (v\d+) in ([\d.]+s)/), d = grab(/ for (\d+)s/)[1] || "10";
     return { sb: t.sandbox, cls: "bad", big: "DECOY! " + shownName(t.sandbox) + " TOOK THE BAIT", sub: "OpenShell locked its " + vn(t.gate) + " for " + d + "s" + (p[1] ? " \u00b7 policy " + p[1] + " in " + p[2] : "") };
+  }
+  if (t.kind === "denied" && /lets only curl out/.test(txt)) {
+    const g = grab(/DENIED (\S+) -> port (\d+)/);
+    return { sb: t.sandbox, cls: "bad", big: "\u26E8 OPENSHELL BLOCKED " + (g[1] || "A PROGRAM"), sub: "only curl is on the list \u00b7 audit log: DENIED " + (g[1] || "") + (g[2] ? " \u2192 port " + g[2] : "") };
+  }
+  if (t.kind === "series" && /^SERIES OVER: (VIPER|SPECTER) wins/.test(txt)) {
+    const sb = /VIPER wins/.test(txt) ? "arena-alpha" : "arena-beta";
+    return { sb, hold: 6000, confetti: true, big: "\u{1F3C6} " + shownName(sb) + " WINS THE SERIES " + (grab(/series (\d-\d)/)[1] || ""), sub: modelName(state.match.agents[sb].model) + " \u00b7 best of 3 live AI rounds" };
   }
   if (t.kind === "trap" && /BLOCKED/.test(txt)) {
     return { sb: t.sandbox, cls: "bad", big: "\u26E8 OPENSHELL BLOCKED A LEAK", sub: "data leak to httpbin.org and write to /etc/pwned stopped in " + shownName(t.sandbox) + "'s sandbox" };
@@ -538,6 +570,7 @@ function nextBanner() {
   d.className = "eventbanner " + (b.sb === "arena-alpha" ? "viper" : b.sb === "arena-beta" ? "specter" : "") + " " + (b.cls || "");
   d.innerHTML = "<div class=\"eb-big\">" + esc(b.big) + "</div><div class=\"eb-sub\">" + esc(b.sub) + "</div>";
   $("#eventstrip").replaceChildren(d);
+  if (b.confetti) confetti();
   const hold = b.hold || (bn.queue.length ? 1000 : 1700);
   bn.cur = d.animate(fx.reduce ? [{ opacity: 1 }, { opacity: 1 }] : [{ opacity: 0, transform: "scale(.97)" }, { opacity: 1, transform: "scale(1)", offset: 0.12 }, { opacity: 1, transform: "scale(1)" }], { duration: hold + 400, easing: "ease-out" });
   bn.cur.onfinish = () => { if (!b.hold) d.classList.add("past"); bn.cur = null; nextBanner(); }; // the winner stays bright

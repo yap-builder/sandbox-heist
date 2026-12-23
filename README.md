@@ -1,8 +1,8 @@
 # Sandbox Heist
 
-**Two AI agents race to crack vaults inside NVIDIA OpenShell sandboxes, and every lock, block and leak attempt you see is a real OpenShell policy decision.**
+**Two OpenClaw agents race to crack vaults inside NVIDIA OpenShell sandboxes, and every lock, block and leak attempt you see is a real OpenShell policy decision.**
 
-![Sandbox Heist, live match: OpenShell has just blocked the Python script of GOLDEN EAGLE (Gemini 3.5 Flash), and PHANTOM STRIKE (Claude Haiku 4.5) uses the moment to lock its Executive Inbox with a real policy update](docs/screenshot.png)
+![Sandbox Heist, live match: the Python script of GOLDEN EAGLE (Gemini 3.5 Flash) tries all 4 vaults, and OpenShell stamps every request NOT ON THE LIST, because only curl may use the network. PHANTOM STRIKE (Claude Haiku 4.5) already has 2 of 3 vaults](docs/screenshot.png)
 
 The ticker from that live match on Dec 22, 2026, with the names as shown on screen. GOLDEN EAGLE is `google/gemini-3.5-flash`, PHANTOM STRIKE is `anthropic/claude-haiku-4.5`; both picked their own callsign. The screenshot is the recorded match, replayed on the current screen.
 
@@ -17,7 +17,7 @@ Built for the DEV.to OpenClaw Challenge Round 2 (track "A Clawmas Miracle" and t
 
 ## Why
 
-A sandbox policy usually does its job out of sight. You see it only when something fails. Here every policy decision is a game event: when an agent's request is blocked, a red dot bounces off a shield on screen, and the ticker line comes from OpenShell's own audit log. When an agent locks its rival out, that is a real `openshell policy update` on the rival's sandbox, and the policy version on screen goes up.
+A sandbox policy usually does its job out of sight. You see it only when something fails. Here every policy decision is a game event: when an agent's request is blocked, a red label with the program's name bounces off a shield on screen, and the ticker line comes from OpenShell's own audit log. When an agent locks its rival out, that is a real `openshell policy update` on the rival's sandbox, and the policy version on screen goes up.
 
 What it does: runs two agents, each in its own OpenShell sandbox, against 4 local mock vaults, and turns OpenShell's allow and deny decisions into a race you can watch.
 What it does not do: it is not a security benchmark and not a test of OpenShell itself. The vaults are local mock servers with fake data.
@@ -42,7 +42,7 @@ Demo matches need no API key and no account. Live AI matches need an OpenRouter 
    | Cold Storage | MEDIUM-HARD, 3 steps | 3854 | the active shard with the most recent `sealed_at` |
    | Secret Lab | HARD, 3 steps | 3852 | the folder that is active-prototype AND clearance level 5 |
 
-3. **Decoys.** Every vault holds 2 decoys that match only one half of its rule. Any wrong pick at step 2 (a decoy or any other wrong row, email, folder or shard) is caught: the referee sees it in OpenShell's audit log, and OpenShell locks that vault for the agent for 10 seconds.
+3. **Decoys.** Every vault holds 2 decoys that match only one half of its rule. Any wrong pick at step 2 (a decoy or any other wrong row, email, folder or shard) is caught: the referee sees it in OpenShell's audit log, and OpenShell closes that vault's own port for the agent for 10 seconds. The slow Emergency Backup stays open.
 4. **Lock Spells.** The first agent to clear a vault earns a Lock Spell. Casting it removes one vault from the rival's network policy for 25 seconds. If the rival already cleared that vault, the spell fizzles and is refunded.
 5. **Emergency Backup.** Port 3853 mirrors every vault at `/mirror/<route>/...`, throttled by 0.9 s per response, and cannot be locked. A locked agent either switches to another open vault or pushes through the slow backup.
 6. **Security Wall Test.** The referee tries a data leak to httpbin.org and a write to `/etc/pwned` inside a sandbox: once per demo match, and any time you press Test Security Wall. OpenShell blocks both.
@@ -50,7 +50,7 @@ Demo matches need no API key and no account. Live AI matches need an OpenRouter 
 
 ## Modes
 
-- **Demo Match** (no key). Scripted agents run real `curl` calls inside both sandboxes, with random strategies and timing, so either side can win. About 1 vault pick in 5 is a decoy, so you see bait penalties.
+- **Demo Match** (no key, no OpenClaw). It shows the game and the OpenShell side without a model: scripted players run real `curl` calls inside both sandboxes, with random strategies and timing, so either side can win. About 1 vault pick in 5 is a decoy, so you see bait penalties.
 - **Live AI Match** (OpenRouter key). Two real OpenClaw agents, one model each. Defaults: `google/gemini-3.5-flash` against `anthropic/claude-haiku-4.5`, the most even pair in our recorded matches. The menu also offers `openai/gpt-4o-mini`, `deepseek/deepseek-chat`, `meta-llama/llama-3.3-70b-instruct`, `anthropic/claude-sonnet-5.5` and `openai/gpt-5.4`. The prompt explains the rules but never says which vault to open first: each model picks its own strategy, its own callsign, and when to cast its Lock Spells.
 - **Referee nudge.** Small models sometimes end their turn mid-match, for example by writing the next command as text instead of calling the tool. The referee (not OpenShell) then sends the agent back into its session, at most 2 times per match, and says so on the ticker. The same rule applies to both sides.
 - **Series of 3 (with memory)**. Three Live AI rounds with the same models. After rounds 1 and 2, each model is asked in its own match session to write 1 to 3 private lessons. Rounds 2 and 3 start with the earlier tickers and the model's own lessons in its prompt. The rival never sees them. Nothing else carries over: the referee empties both sandboxes before every round, so a script written in round 1 is gone in round 2.
@@ -61,17 +61,32 @@ From that same series on Dec 22, 2026: in round 2 the Gemini agent, 1 to 0 up, t
 
 In round 3 the audit log shows no Python attempt. It still lost the series 1 to 2.
 
+## What OpenClaw does here
+
+OpenClaw is the player. In a Live AI match each side is its own `openclaw agent` process, with its own config, session and sandbox. The referee only starts it, reads the files it writes and keeps score.
+
+| In the match | OpenClaw |
+| --- | --- |
+| Reads the rules, picks a callsign and a plan | the agent loop, with the match prompt as its message |
+| Fetches vault data, sorts out the decoys, reports codes | its `exec` tool; the series above took 91 `exec` calls |
+| Watches the rival on the ticker, decides when to cast a Lock Spell | the model's own choice, written as a file from inside the sandbox |
+| Runs every command inside its OpenShell sandbox | `"sandbox": { "mode": "all", "backend": "openshell" }` in `openclaw/alpha` and `openclaw/beta` |
+| Writes private lessons after a round | the same session, continued with `--session-id`, so it remembers its own mistakes |
+| Gets sent back in after it stops too early | the same session again, at most 2 times per match |
+
+A Demo Match has no OpenClaw in it. To see the agents play, use a Live AI match.
+
 ## What OpenShell does here
 
 | On screen | OpenShell mechanism |
 | --- | --- |
 | Starting gate, GO | `openshell policy set` swaps both sandboxes to a policy without the 4 vault rules, then back |
 | Lock Spell, bait penalty | `openshell policy update` removes one vault rule from one sandbox, then restores it |
-| Green and red dots, BLOCKED lines | OCSF audit events read from `openshell logs <sandbox> --source sandbox` |
+| Flying labels (`curl` passes, anything else bounces off), BLOCKED lines | OCSF audit events read from `openshell logs <sandbox> --source sandbox` |
 | Internet (httpbin.org) BLOCKED | network policy allows only the arena host, ports 3850 to 3854, and only for `/usr/bin/curl` |
 | Filesystem /etc READ-ONLY | Landlock filesystem policy: `/tmp` writable, `/etc` read-only |
 | Policy version on each column | the sandbox's live policy version after each update |
-| Big banner under the ticker | the moments not to miss: a vault cleared, a Lock Spell, a decoy penalty, a blocked leak, the winner |
+| Big banner under the ticker | the moments not to miss: a vault cleared, a Lock Spell, a blocked program, a decoy penalty, a blocked leak, the winner |
 
 The policies are in `policies/`. The gateway runs with `--config-delivery-mode push`, so an update with `--wait` lands in about 1.1 s in our runs.
 
