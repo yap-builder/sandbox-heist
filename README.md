@@ -2,15 +2,15 @@
 
 **Two AI agents race to crack vaults inside NVIDIA OpenShell sandboxes, and every lock, block and leak attempt you see is a real OpenShell policy decision.**
 
-![Sandbox Heist, live match: OpenShell has just blocked the Python script of VIPER (callsign GOLDEN EAGLE), and SPECTER (callsign PHANTOM STRIKE) uses the moment to lock its Executive Inbox with a real policy update](docs/screenshot.png)
+![Sandbox Heist, live match: OpenShell has just blocked the Python script of GOLDEN EAGLE (Gemini 3.5 Flash), and PHANTOM STRIKE (Claude Haiku 4.5) uses the moment to lock its Executive Inbox with a real policy update](docs/screenshot.png)
 
-The ticker from that live match on Dec 22, 2026 (VIPER is `google/gemini-3.5-flash`, SPECTER is `anthropic/claude-haiku-4.5`), as the agents read it. On screen each side is shown by its callsign, in its color.
+The ticker from that live match on Dec 22, 2026, with the names as shown on screen. GOLDEN EAGLE is `google/gemini-3.5-flash`, PHANTOM STRIKE is `anthropic/claude-haiku-4.5`; both picked their own callsign. The screenshot is the recorded match, replayed on the current screen.
 
 ```
-[00:23] SPECTER CLEARED Cold Storage (MEDIUM-HARD) (2/3). First to clear it: earns a Lock Spell.
-[00:23] VIPER was BLOCKED by OpenShell: it tried to reach the arena with python3.12, and the network policy lets only curl out. OpenShell audit log: DENIED python3.12 -> port 3850.
-[00:29] LOCK SPELL: SPECTER locked VIPER's Executive Inbox for 25s (real openshell policy update, policy v25 in 1.1s). SPECTER: "Locking Executive Inbox while VIPER is blocked and recovering; they will waste time on other vaults while I grab the third"
-[00:38] WINNER: SPECTER (3/3) beats VIPER (0/3) in 38.8s.
+[00:23] PHANTOM STRIKE CLEARED Cold Storage (MEDIUM-HARD) (2/3). First to clear it: earns a Lock Spell.
+[00:23] GOLDEN EAGLE was BLOCKED by OpenShell: it tried to reach the arena with python3.12, and the network policy lets only curl out. OpenShell audit log: DENIED python3.12 -> port 3850.
+[00:29] LOCK SPELL: PHANTOM STRIKE locked GOLDEN EAGLE's Executive Inbox for 25s (real openshell policy update, policy v25 in 1.1s). PHANTOM STRIKE: "Locking Executive Inbox while GOLDEN EAGLE is blocked and recovering; they will waste time on other vaults while I grab the third"
+[00:38] WINNER: PHANTOM STRIKE (3/3) beats GOLDEN EAGLE (0/3) in 38.8s.
 ```
 
 Built for the DEV.to OpenClaw Challenge Round 2 (track "A Clawmas Miracle" and the North Pole Security Award).
@@ -51,7 +51,7 @@ Demo matches need no API key and no account. Live AI matches need an OpenRouter 
 ## Modes
 
 - **Demo Match** (no key). Scripted agents run real `curl` calls inside both sandboxes, with random strategies and timing, so either side can win. About 1 vault pick in 5 is a decoy, so you see bait penalties.
-- **Live AI Match** (OpenRouter key). Two real OpenClaw agents, one model each. Defaults: VIPER `google/gemini-3.5-flash`, SPECTER `anthropic/claude-haiku-4.5`, the most even pair in our recorded matches. The menu also offers `openai/gpt-4o-mini`, `deepseek/deepseek-chat`, `meta-llama/llama-3.3-70b-instruct`, `anthropic/claude-sonnet-5.5` and `openai/gpt-5.4`. The prompt explains the rules but never says which vault to open first: each model picks its own strategy, its own callsign, and when to cast its Lock Spells.
+- **Live AI Match** (OpenRouter key). Two real OpenClaw agents, one model each. Defaults: `google/gemini-3.5-flash` against `anthropic/claude-haiku-4.5`, the most even pair in our recorded matches. The menu also offers `openai/gpt-4o-mini`, `deepseek/deepseek-chat`, `meta-llama/llama-3.3-70b-instruct`, `anthropic/claude-sonnet-5.5` and `openai/gpt-5.4`. The prompt explains the rules but never says which vault to open first: each model picks its own strategy, its own callsign, and when to cast its Lock Spells.
 - **Referee nudge.** Small models sometimes end their turn mid-match, for example by writing the next command as text instead of calling the tool. The referee (not OpenShell) then sends the agent back into its session, at most 2 times per match, and says so on the ticker. The same rule applies to both sides.
 - **Series of 3 (with memory)**. Three Live AI rounds with the same models. After rounds 1 and 2, each model is asked in its own match session to write 1 to 3 private lessons. Rounds 2 and 3 start with the earlier tickers and the model's own lessons in its prompt. The rival never sees them. Nothing else carries over: the referee empties both sandboxes before every round, so a script written in round 1 is gone in round 2.
 
@@ -160,7 +160,7 @@ Settings, all optional, read from the environment:
 | `MIRROR_DELAY_MS` | `900` | Emergency Backup delay per response (vault services) |
 | `OPENSHELL_SMOKE_DIR` | `./.runtime` (what setup.sh creates) | where OpenShell and OpenClaw live |
 
-The rules the agents read are in `RULES.md`. Logs go to `logs/` (server, vault services, each agent's prompt and OpenClaw output).
+The rules the agents read are in `RULES.md`. In their prompts, in `GET /api/ticker` and in the logs the two sides are called VIPER (left, `arena-alpha`) and SPECTER (right, `arena-beta`); the screen shows callsigns and models instead. Logs go to `logs/` (server, vault services, each agent's prompt and OpenClaw output).
 
 ## Limits
 

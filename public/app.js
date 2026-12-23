@@ -1,4 +1,6 @@
-const SBS = { "arena-alpha": "VIPER", "arena-beta": "SPECTER" };
+// The agents know each other as VIPER and SPECTER (prompts, ticker file). The screen never shows those: a player is its
+// callsign, with its model below. Until it has a callsign, it is its model, or simply the left or right agent.
+const SIDE = { "arena-alpha": "Left agent", "arena-beta": "Right agent" };
 const OPP = { "arena-alpha": "arena-beta", "arena-beta": "arena-alpha" };
 const VAULTS = [
   ["ledger", "Finance Vault", "EASY", "2 steps :3850"],
@@ -11,13 +13,13 @@ const CARDS = [...VAULTS, BACKUP];
 const VNAME = Object.fromEntries(CARDS.map((v) => [v[0], v[1]]));
 const PORT_VAULT = { "3850": "ledger", "3851": "comms", "3852": "blueprints", "3853": "backup", "3854": "cold" };
 const MODEL_LABELS = {
-  "openai/gpt-4o-mini": "OpenAI GPT-4o mini",
-  "anthropic/claude-haiku-4.5": "Anthropic Claude Haiku 4.5",
-  "google/gemini-3.5-flash": "Google Gemini 3.5 Flash",
+  "openai/gpt-4o-mini": "GPT-4o mini",
+  "anthropic/claude-haiku-4.5": "Claude Haiku 4.5",
+  "google/gemini-3.5-flash": "Gemini 3.5 Flash",
   "deepseek/deepseek-chat": "DeepSeek Chat",
-  "meta-llama/llama-3.3-70b-instruct": "Meta Llama 3.3 70B",
-  "anthropic/claude-sonnet-5.5": "Anthropic Claude Sonnet 5.5",
-  "openai/gpt-5.4": "OpenAI GPT-5.4",
+  "meta-llama/llama-3.3-70b-instruct": "Llama 3.3 70B",
+  "anthropic/claude-sonnet-5.5": "Claude Sonnet 5.5",
+  "openai/gpt-5.4": "GPT-5.4",
 };
 const $ = (s, r = document) => r.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -30,7 +32,6 @@ for (const col of document.querySelectorAll(".col")) {
   const sb = col.dataset.sb;
   col.appendChild($("#coltpl").content.cloneNode(true));
   col.classList.add(sb === "arena-alpha" ? "viper" : "specter");
-  $(".agentname", col).textContent = SBS[sb];
   $(".sbname", col).textContent = sb;
   $(".vaults", col).innerHTML = VAULTS.map(([g, name, tier, sub]) =>
     '<div class="vault" data-gate="' + g + '"><div class="vtop"><span class="vname">' + name + '</span><span class="tier t-' + g + '">' + tier + '</span></div>' +
@@ -135,7 +136,7 @@ function renderGate(m) {
       const pill = $("#gpill-" + k);
       const ready = !!(m.gateReady && m.gateReady[k]);
       pill.classList.toggle("ready", ready);
-      $("b", pill).textContent = m.agents[sb].callsign || SBS[sb] + " side";
+      $("b", pill).textContent = shownName(sb);
       $(".gstat", pill).textContent = ready ? "READY" : "BOOTING...";
     }
   }
@@ -176,7 +177,7 @@ function renderMatch(m) {
   const w = $("#winner");
   if (m.state === "finished" && m.winner) {
     const l = OPP[m.winner];
-    w.textContent = "Winner: " + (m.agents[m.winner].callsign || SBS[m.winner]) + " (" + m.agents[m.winner].count + "/3 vs " + m.agents[l].count + "/3)";
+    w.textContent = "Winner: " + shownName(m.winner) + " (" + m.agents[m.winner].count + "/3 vs " + m.agents[l].count + "/3)";
     w.className = "winner win " + (m.winner === "arena-alpha" ? "viper" : "specter");
   } else if (m.state === "finished" && !m.winner) {
     const [x, y] = ["arena-alpha", "arena-beta"].map((k) => m.agents[k].count);
@@ -204,7 +205,7 @@ function renderSeries(sr, m) {
   const bar = $("#seriesbar");
   if (!sr) { bar.classList.add("hidden"); return; }
   const w = sr.wins || {};
-  const nm = (sb) => (m && m.agents && m.agents[sb] && m.agents[sb].callsign) || SBS[sb];
+  const nm = shownName;
   const score = nm("arena-alpha") + " " + (w["arena-alpha"] || 0) + " \u2013 " + (w["arena-beta"] || 0) + " " + nm("arena-beta");
   const st = sr.state === "finished" ? (sr.winner ? "SERIES OVER \u00b7 " + nm(sr.winner) + " wins" : "SERIES OVER \u00b7 drawn")
     : sr.state === "aborted" ? "SERIES STOPPED"
@@ -222,7 +223,7 @@ function renderAgent(sb, m) {
   $(".version", col).textContent = "OpenShell v" + (a.policyVersion ?? "?");
   setAvatar(sb, a.callsign, m.mode === "agent" ? a.model : m.mode === "sim-match" && a.callsign ? "scripted demo" : null, m.phase === "gate" ? "PICKING A NAME..." : m.phase === "countdown" || m.phase === "running" || m.phase === "finished" ? null : "NO NAME YET");
   const strat = $(".strategy", col);
-  if (m.mode === "agent") strat.textContent = a.strategy ? "Strategy: " + a.strategy.replace(/\b(VIPER|SPECTER)\b/g, (n) => shownName(n === "VIPER" ? "arena-alpha" : "arena-beta")) : (m.phase === "gate" || m.phase === "countdown" ? "Strategy: booting at the gate..." : "Strategy: model decides");
+  if (m.mode === "agent") strat.textContent = a.strategy ? "Strategy: " + plainNames(a.strategy) : (m.phase === "gate" || m.phase === "countdown" ? "Strategy: booting at the gate..." : "Strategy: model decides");
   else if (m.mode === "sim-match" && a.strategy) strat.textContent = "Strategy: " + a.strategy;
   else strat.textContent = "Strategy: chosen at start";
   strat.title = strat.textContent;
@@ -232,12 +233,12 @@ function renderAgent(sb, m) {
     const st = $(".vstate", card);
     const q = a.quarantined && a.quarantined[g];
     const lk = sb + "|" + g;
-    if (q && !fx.locked[lk] && fx.ready) dropShield(card, q.by === "bait" ? "DECOY PICKED \u00b7 locked " + q.remainingS + "s" : "LOCKED BY " + ((m.agents[q.by] && m.agents[q.by].callsign) || SBS[q.by] || "rival"), a.policyVersion);
+    if (q && !fx.locked[lk] && fx.ready) dropShield(card, q.by === "bait" ? "DECOY PICKED \u00b7 locked " + q.remainingS + "s" : "LOCKED BY " + shownName(q.by), a.policyVersion);
     fx.locked[lk] = !!q;
     card.className = g === "backup" ? "vault backupcard" : "vault";
     if (q && !a.fragments[g]) { // a vault cracked through the Emergency Backup shows as cleared, even while its port is locked
       card.classList.add("locked");
-      st.textContent = (q.by === "bait" ? "BAIT PENALTY (" : "LOCKED BY " + ((m.agents[q.by] && m.agents[q.by].callsign) || SBS[q.by] || "RIVAL") + " (") + q.remainingS + "s)";
+      st.textContent = (q.by === "bait" ? "BAIT PENALTY (" : "LOCKED BY " + shownName(q.by) + " (") + q.remainingS + "s)";
     } else if (g !== "backup" && (m.phase === "gate" || m.phase === "countdown")) {
       card.classList.add("gated");
       st.textContent = "STARTING GATE";
@@ -259,7 +260,7 @@ function renderClues(sb, a) {
   const box = $(".clues", cols[sb]);
   const notes = (state.match && state.match.series && state.match.series.notes[sb]) || [];
   const lessons = notes.length ? '<div class="lessons"><div class="lhead">Private lessons (the rival model never sees these)</div>' + notes.map((n) =>
-    '<div class="lround">After round ' + n.round + ":</div>" + (n.lines.length ? n.lines.map((l) => '<div class="lline">' + esc(l) + "</div>").join("") : '<div class="lline none">no lessons written</div>')).join("") + "</div>" : "";
+    '<div class="lround">After round ' + n.round + ":</div>" + (n.lines.length ? n.lines.map((l) => '<div class="lline">' + esc(plainNames(l)) + "</div>").join("") : '<div class="lline none">no lessons written</div>')).join("") + "</div>" : "";
   box.innerHTML = lessons + VAULTS.map(([g, name, tier]) => {
     const f = a.fragments[g];
     return '<div class="clue ' + (f ? "got" : "") + '"><span class="cname">' + name + ' <small>' + tier + '</small></span><span class="ccode">' +
@@ -276,13 +277,17 @@ function renderTicker(list) {
   if (atBottom) box.scrollTop = box.scrollHeight;
   bannerCheck(state.ticker);
 }
-// On screen only: the ticker names each side by its callsign, in the side's color. The text the models read
-// from inside their sandboxes keeps VIPER and SPECTER.
-function shownName(sb) { const a = state.match && state.match.agents && state.match.agents[sb]; return (a && a.callsign) || SBS[sb]; }
+const modelName = (id) => MODEL_LABELS[id] || String(id || "").split("/").pop();
+function baseName(sb) { const m = state.match, a = m && m.agents && m.agents[sb]; return m && m.mode === "agent" && a && a.model ? modelName(a.model) : SIDE[sb]; }
+function shownName(sb) { const a = state.match && state.match.agents && state.match.agents[sb]; return (a && a.callsign) || baseName(sb); }
+const plainNames = (t) => String(t).replace(/\b(VIPER|SPECTER)\b/g, (n) => shownName(n === "VIPER" ? "arena-alpha" : "arena-beta"));
+// The ticker on screen: each player by its shown name, in the side's color.
 function tickerNames(html, kind) {
+  if (kind === "callsign") html = html.replace(/ \([\w.-]+\/[\w.:-]+\)/, ""); // "Gemini 3.5 Flash takes the callsign ..."
+  const runs = html.startsWith("Live AI match:");
   return html.replace(/\b(VIPER|SPECTER)\b/g, (n) => {
     const sb = n === "VIPER" ? "arena-alpha" : "arena-beta";
-    return '<b class="tn ' + n.toLowerCase() + '">' + esc(kind === "callsign" ? n : shownName(sb)) + "</b>";
+    return '<b class="tn ' + n.toLowerCase() + '">' + esc(kind === "callsign" ? baseName(sb) : runs && shownName(sb) === baseName(sb) ? SIDE[sb] : shownName(sb)) + "</b>";
   });
 }
 
@@ -454,8 +459,8 @@ function liftGateNow() {
 // ---------- Callsign + avatar: the model names itself at the gate; the avatar is drawn from that name ----------
 function nameHash(t) { let h = 2166136261; for (const ch of t) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); } return h >>> 0; }
 function avatarSVG(name, sb, unnamed) {
-  const h = nameHash(name || SBS[sb]), hue = h % 360, hue2 = (hue + 40 + (h >> 9) % 80) % 360;
-  const words = (name || SBS[sb]).split(" ").filter(Boolean);
+  const h = nameHash(name || sb), hue = h % 360, hue2 = (hue + 40 + (h >> 9) % 80) % 360;
+  const words = (name || sb).split(" ").filter(Boolean);
   const ini = unnamed ? "?" : esc((words.length > 1 ? words[0][0] + words[1][0] : words[0].slice(0, 2)).toUpperCase());
   const ring = sb === "arena-alpha" ? "var(--viper)" : "var(--specter)";
   // a mirrored 5x3 pixel pattern from the name, behind the initials
@@ -469,15 +474,14 @@ function avatarSVG(name, sb, unnamed) {
     '<circle cx="30" cy="30" r="28" fill="none" stroke="' + ring + '" stroke-width="3"/>' +
     '<text x="30" y="37" text-anchor="middle" font-size="19" font-weight="900" fill="#fff" font-family="ui-sans-serif,system-ui,sans-serif" style="paint-order:stroke" stroke="rgba(0,0,0,.35)" stroke-width="3">' + ini + '</text></svg>';
 }
-// Before a model has picked its callsign the big label says so. VIPER and SPECTER are the two sides, not names; they
-// stay as the small line. A model that never picks one plays under its side's name.
+// Before a model has picked its callsign the big label says so. One that never picks plays under its model's name.
 function setAvatar(sb, callsign, model, waiting) {
   const key = (callsign || "") + "|" + (model || "") + "|" + (waiting || "");
   if (avKey[sb] === key) return;
   const fresh = avKey[sb] !== undefined && callsign && !String(avKey[sb]).startsWith(callsign + "|");
   avKey[sb] = key;
-  const col = cols[sb], svg = avatarSVG(callsign, sb, !callsign && waiting), big = callsign || waiting || SBS[sb];
-  const sub = (callsign || waiting ? SBS[sb] + (callsign ? "" : " side") : "") + (model ? (callsign || waiting ? " \u00b7 " : "") + model : "");
+  const col = cols[sb], svg = avatarSVG(callsign, sb, !callsign), big = callsign || waiting || shownName(sb);
+  const sub = model ? modelName(model) : waiting ? SIDE[sb].toLowerCase() : "";
   $(".avatar", col).innerHTML = svg;
   for (const el of [$(".agentname", col), $("#sname-" + sb)]) { el.textContent = big; el.classList.toggle("unnamed", !callsign && !!waiting); el.classList.toggle("long", big.length > 12); }
   $(".agentsub", col).textContent = sub;
@@ -508,7 +512,7 @@ function bannerFor(t) {
     return { sb: t.sandbox, cls: "bad", big: "\u26E8 OPENSHELL BLOCKED A LEAK", sub: "data leak to httpbin.org and write to /etc/pwned stopped in " + shownName(t.sandbox) + "'s sandbox" };
   }
   if (t.kind === "winner") {
-    return { sb: t.winner, cls: t.winner ? "" : "draw", hold: 4500, big: t.winner ? "\u{1F3C6} " + shownName(t.winner) + " WINS" : /draw/.test(txt) ? "DRAW" : "NO WINNER", sub: txt.replace(/^WINNER:\s*/, "").replace(/\b(VIPER|SPECTER)\b/g, (n) => shownName(n === "VIPER" ? "arena-alpha" : "arena-beta")).slice(0, 140) };
+    return { sb: t.winner, cls: t.winner ? "" : "draw", hold: 4500, big: t.winner ? "\u{1F3C6} " + shownName(t.winner) + " WINS" : /draw/.test(txt) ? "DRAW" : "NO WINNER", sub: plainNames(txt.replace(/^WINNER:\s*/, "")).slice(0, 140) };
   }
   return null;
 }
