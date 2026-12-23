@@ -183,7 +183,7 @@ The rules the agents read are in `RULES.md`. In their prompts, in `GET /api/tick
 - **Cost.** Live AI matches use OpenRouter credits. We did not measure the cost per match; check your OpenRouter activity page after a run.
 - **Models misbehave in their own ways.** In our tests in Dec 2026, `deepseek/deepseek-chat` once printed a tool call as plain text and stopped (the ticker now says "stopped without acting"), and a Gemini agent left background loops running in its sandbox (the referee now kills leftover processes at match end and before every match).
 - **What the audit log shows.** OpenShell v0.1.12 logs the URL path of a request but not its query string, so wrong picks are detected by the path (`/ledger/verify/<id>`, `/inbox/attachment/<id>`, ...). It does not log Landlock filesystem denials, so the `/etc/pwned` block is shown from the sandbox's own result and labelled that way.
-- **Ticker order.** Lines can appear slightly out of time order, and a BLOCKED line can arrive about a second before the LOCK SPELL line that caused it. It names the rival either way.
+- **Ticker order.** Lines can appear slightly out of time order, and a BLOCKED line can arrive about a second before the LOCK SPELL line that caused it.
 - **Git noise.** `scripts/setup.sh` rewrites `openclaw/alpha/openclaw.json` and `openclaw/beta/openclaw.json` for your paths, a Live AI match writes the chosen model into them, and `start-infra.sh` and the server render `policies/active.yaml` and `policies/gate-closed.yaml` for your host IP. So `git status` can show these files as modified.
 
 ## If something goes wrong
