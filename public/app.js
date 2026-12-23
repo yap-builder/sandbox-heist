@@ -365,7 +365,7 @@ es.onmessage = (e) => {
   if (ev.type === "audit") { addCard(ev); animateAudit(ev); return; }
   if (ev.type === "match") { renderMatch(ev.match); renderCounters(); return; }
   if (ev.type === "ticker") { renderTicker(ev.ticker); return; }
-  if (ev.type === "match-event" && (ev.kind === "start" || ev.kind === "reset")) clearFeeds();
+  if (ev.type === "match-event" && (ev.kind === "gate" || ev.kind === "start" || ev.kind === "reset")) clearFeeds(); // a new round starts with an empty feed
 };
 
 setInterval(async () => {
